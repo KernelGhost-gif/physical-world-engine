@@ -281,10 +281,7 @@ impl World {
             let external_potential =
                 -state.mass_kg * self.gravity_meters_per_second_squared.dot(state.position);
 
-            if !speed.is_finite()
-                || !kinetic_energy.is_finite()
-                || !external_potential.is_finite()
-            {
+            if !speed.is_finite() || !kinetic_energy.is_finite() || !external_potential.is_finite() {
                 return Err(SimulationError::StateOverflow);
             }
 
@@ -463,10 +460,8 @@ impl World {
         // accumulated from the same displacement in a fixed i<j order.
         for i in 0..particles.len() {
             for j in (i + 1)..particles.len() {
-                let position_i =
-                    Self::position_at(i, candidate_positions, particles, next_states);
-                let position_j =
-                    Self::position_at(j, candidate_positions, particles, next_states);
+                let position_i = Self::position_at(i, candidate_positions, particles, next_states);
+                let position_j = Self::position_at(j, candidate_positions, particles, next_states);
                 let displacement = position_j - position_i;
 
                 if !displacement.is_finite() {

@@ -51,18 +51,10 @@ fn circular_two_body_orbit_has_bounded_energy_and_conserved_momentum() {
     // For two unit masses separated by r=2, omega=sqrt(G*(m1+m2)/r^3)=0.5.
     // Each body orbits at radius one with speed omega*r_body=0.5.
     let left = world
-        .add_particle(
-            Vec3::new(-1.0, 0.0, 0.0),
-            Vec3::new(0.0, -0.5, 0.0),
-            1.0,
-        )
+        .add_particle(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, -0.5, 0.0), 1.0)
         .unwrap();
     let right = world
-        .add_particle(
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(0.0, 0.5, 0.0),
-            1.0,
-        )
+        .add_particle(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.5, 0.0), 1.0)
         .unwrap();
 
     let initial_energy = world.total_energy_joules().unwrap();
