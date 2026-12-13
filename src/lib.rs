@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 
-//! Deterministic, SI-unit primitives for a small 3D physical simulation core.
+//! Deterministic, SI-unit primitives for a compact 3D physical simulation core.
 //!
-//! The first engine increment models independent point masses subject to a
-//! uniform gravitational acceleration and forces that are constant over one
-//! fixed simulation step. It deliberately does not claim to implement rigid
-//! bodies, collisions, constraints, or position-dependent force fields.
+//! The core models positive-mass point particles under a uniform acceleration
+//! field, one-step applied forces, and opt-in Newtonian pairwise gravity. The
+//! force kernel and integrator are independent of rendering, video ingestion,
+//! scene reconstruction, and platform-specific I/O.
 
 mod error;
 mod math;

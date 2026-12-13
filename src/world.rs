@@ -28,29 +28,33 @@ fn allocate_world_id() -> Result<u64, SimulationError> {
     }
 }
 
-/// A deterministic world of independent 3D point masses.
+/// A deterministic world of interacting 3D point masses.
 ///
-/// Every call to [World::step_fixed] advances exactly one configured timestep.
-/// Gravity and each particle's accumulated force are treated as constant over
-/// that interval. Applied forces are cleared only after the complete world step
-/// succeeds.
+/// The world applies a uniform external acceleration, optional Newtonian
+/// pairwise gravity, and one-step forces accumulated with World::apply_force.
+/// Each call to World::step_fixed advances exactly one configured timestep.
 #[derive(Debug)]
 pub struct World {
     world_id: u64,
     fixed_dt_seconds: f64,
     gravity_meters_per_second_squared: Vec3,
+    gravitational_constant_m3_per_kg_s2: f64,
+    softening_length_m: f64,
     particles: Vec<Particle>,
     next_states: Vec<NextState>,
+    current_accelerations: Vec<Vec3>,
+    next_accelerations: Vec<Vec3>,
     step_index: u64,
     elapsed_seconds: f64,
 }
 
 impl World {
-    /// Creates an empty world with a fixed timestep and uniform gravitational
-    /// acceleration.
+    /// Creates an empty world with a fixed timestep and uniform acceleration.
     ///
     /// The coordinate convention is right-handed XYZ, with +Y upward. SI units
     /// are used throughout. The timestep must be finite and strictly positive.
+    /// Pairwise gravity is disabled by default, preserving the original
+    /// constant-acceleration world behavior.
     pub fn new(
         fixed_dt_seconds: f64,
         gravity_meters_per_second_squared: Vec3,
@@ -68,17 +72,63 @@ impl World {
             world_id,
             fixed_dt_seconds,
             gravity_meters_per_second_squared,
+            gravitational_constant_m3_per_kg_s2: 0.0,
+            softening_length_m: 0.0,
             particles: Vec::new(),
             next_states: Vec::new(),
+            current_accelerations: Vec::new(),
+            next_accelerations: Vec::new(),
             step_index: 0,
             elapsed_seconds: 0.0,
         })
     }
 
+    /// Enables or configures Newtonian pairwise gravity.
+    ///
+    /// For particles i and j, the acceleration contribution is
+    ///
+    /// G * m_j * (x_j - x_i) / (|x_j - x_i|^2 + epsilon^2)^(3/2).
+    ///
+    /// softening_length_m is the Plummer softening length. A zero value gives
+    /// the unsoftened inverse-square law; in that mode, coincident particles
+    /// cause a step error rather than a division by zero. A zero gravitational
+    /// constant disables pairwise interactions. The configuration is changed
+    /// only when both parameters pass validation.
+    pub fn set_pairwise_gravity(
+        &mut self,
+        gravitational_constant_m3_per_kg_s2: f64,
+        softening_length_m: f64,
+    ) -> Result<(), SimulationError> {
+        if !gravitational_constant_m3_per_kg_s2.is_finite()
+            || gravitational_constant_m3_per_kg_s2 < 0.0
+        {
+            return Err(SimulationError::InvalidGravitationalConstant);
+        }
+        if !softening_length_m.is_finite() || softening_length_m < 0.0 {
+            return Err(SimulationError::InvalidSofteningLength);
+        }
+
+        self.gravitational_constant_m3_per_kg_s2 = gravitational_constant_m3_per_kg_s2;
+        self.softening_length_m = softening_length_m;
+        Ok(())
+    }
+
+    /// Returns the configured Newtonian gravitational constant.
+    #[must_use]
+    pub const fn gravitational_constant_m3_per_kg_s2(&self) -> f64 {
+        self.gravitational_constant_m3_per_kg_s2
+    }
+
+    /// Returns the configured Plummer softening length in metres.
+    #[must_use]
+    pub const fn softening_length_m(&self) -> f64 {
+        self.softening_length_m
+    }
+
     /// Adds a point mass and returns its stable world-local identifier.
     ///
     /// The mass must be finite and strictly positive; static or zero-mass
-    /// particles are intentionally not part of this first physical model.
+    /// particles are intentionally not part of this physical model.
     pub fn add_particle(
         &mut self,
         position: Vec3,
@@ -95,12 +145,18 @@ impl World {
             return Err(SimulationError::InvalidMass);
         }
 
-        // Reserve both vectors before changing their lengths. The simulation
-        // hot path can then fill the scratch vector without allocating.
+        // Reserve every hot-step buffer before changing any vector length.
+        // step_fixed can then use all four arrays without growing a collection.
         self.particles
             .try_reserve(1)
             .map_err(|_| SimulationError::AllocationFailed)?;
         self.next_states
+            .try_reserve(1)
+            .map_err(|_| SimulationError::AllocationFailed)?;
+        self.current_accelerations
+            .try_reserve(1)
+            .map_err(|_| SimulationError::AllocationFailed)?;
+        self.next_accelerations
             .try_reserve(1)
             .map_err(|_| SimulationError::AllocationFailed)?;
 
@@ -115,6 +171,8 @@ impl World {
         };
         self.particles.push(Particle::new(state));
         self.next_states.push(NextState::default());
+        self.current_accelerations.push(Vec3::ZERO);
+        self.next_accelerations.push(Vec3::ZERO);
 
         Ok(id)
     }
@@ -191,20 +249,107 @@ impl World {
         self.elapsed_seconds
     }
 
-    /// Advances every particle by exactly one fixed timestep.
+    /// Returns the total linear momentum in kilogram metres per second.
+    pub fn total_linear_momentum_kg_m_per_s(&self) -> Result<Vec3, SimulationError> {
+        let mut momentum = Vec3::ZERO;
+
+        for particle in &self.particles {
+            let particle_momentum = particle.state.velocity * particle.state.mass_kg;
+            let next_momentum = momentum + particle_momentum;
+            if !particle_momentum.is_finite() || !next_momentum.is_finite() {
+                return Err(SimulationError::StateOverflow);
+            }
+            momentum = next_momentum;
+        }
+
+        Ok(momentum)
+    }
+
+    /// Returns kinetic plus potential mechanical energy in joules.
     ///
-    /// For constant acceleration over a step, the update is the closed-form
-    /// solution of Newton's equation:
+    /// The potential includes the configured uniform acceleration field and
+    /// Plummer-softened pairwise gravity. Accumulated one-step forces are not
+    /// included; use this diagnostic between steps when no such forces are
+    /// pending. A non-finite result or an unsoftened coincident pair is an error.
+    pub fn total_energy_joules(&self) -> Result<f64, SimulationError> {
+        let mut total_energy = 0.0;
+
+        for particle in &self.particles {
+            let state = particle.state;
+            let speed = state.velocity.length();
+            let kinetic_energy = 0.5 * state.mass_kg * speed * speed;
+            let external_potential =
+                -state.mass_kg * self.gravity_meters_per_second_squared.dot(state.position);
+
+            if !speed.is_finite()
+                || !kinetic_energy.is_finite()
+                || !external_potential.is_finite()
+            {
+                return Err(SimulationError::StateOverflow);
+            }
+
+            total_energy += kinetic_energy + external_potential;
+            if !total_energy.is_finite() {
+                return Err(SimulationError::StateOverflow);
+            }
+        }
+
+        if self.gravitational_constant_m3_per_kg_s2 > 0.0 {
+            for i in 0..self.particles.len() {
+                for j in (i + 1)..self.particles.len() {
+                    let displacement =
+                        self.particles[j].state.position - self.particles[i].state.position;
+                    if !displacement.is_finite() {
+                        return Err(SimulationError::StateOverflow);
+                    }
+
+                    let distance = displacement.length().hypot(self.softening_length_m);
+                    if !distance.is_finite() {
+                        return Err(SimulationError::StateOverflow);
+                    }
+                    if distance == 0.0 {
+                        return Err(SimulationError::SingularGravityPair);
+                    }
+
+                    let inverse_distance = 1.0 / distance;
+                    if !inverse_distance.is_finite() {
+                        return Err(SimulationError::StateOverflow);
+                    }
+
+                    let pair_potential = -Self::scaled_product_four([
+                        self.gravitational_constant_m3_per_kg_s2,
+                        self.particles[i].state.mass_kg,
+                        self.particles[j].state.mass_kg,
+                        inverse_distance,
+                    ]);
+                    if !pair_potential.is_finite() {
+                        return Err(SimulationError::StateOverflow);
+                    }
+
+                    total_energy += pair_potential;
+                    if !total_energy.is_finite() {
+                        return Err(SimulationError::StateOverflow);
+                    }
+                }
+            }
+        }
+
+        Ok(total_energy)
+    }
+
+    /// Advances every particle by exactly one fixed timestep using velocity Verlet.
     ///
-    /// a = g + F / m
+    /// Acceleration is evaluated at the current positions, candidate positions
+    /// are advanced with x' = x + v*h + 0.5*a*h^2, and acceleration is
+    /// reevaluated at those candidate positions before applying
+    /// v' = v + 0.5*(a + a')*h. Uniform acceleration and each accumulated
+    /// one-step force are held constant over this step.
     ///
-    /// x_next = x + v * h + 0.5 * a * h * h
-    ///
-    /// v_next = v + a * h
-    ///
-    /// All candidate states and clock values are validated before any live
-    /// particle is modified. The reusable scratch buffer is sized by
-    /// add_particle, so this method performs no heap allocations after setup.
+    /// All candidate positions, velocities, accelerations, and clock values are
+    /// validated before any live particle is modified. Scratch arrays are sized
+    /// by add_particle, so this method performs no heap allocations after setup.
+    /// Pairwise gravity uses fixed i < j traversal and therefore a stable
+    /// floating-point accumulation order for a given particle insertion order.
     pub fn step_fixed(&mut self) -> Result<(), SimulationError> {
         let next_step_index = self
             .step_index
@@ -215,19 +360,22 @@ impl World {
             return Err(SimulationError::TimeOverflow);
         }
 
+        Self::calculate_accelerations(
+            self.gravity_meters_per_second_squared,
+            self.gravitational_constant_m3_per_kg_s2,
+            self.softening_length_m,
+            &self.particles,
+            &self.next_states,
+            false,
+            &mut self.current_accelerations,
+        )?;
+
         let half_dt = 0.5 * self.fixed_dt_seconds;
 
-        for (index, particle) in self.particles.iter().enumerate() {
-            let acceleration = self.gravity_meters_per_second_squared
-                + particle.accumulated_force / particle.state.mass_kg;
-            if !acceleration.is_finite() {
-                return Err(SimulationError::StateOverflow);
-            }
-
-            // Choose the multiplication order to avoid avoidable intermediate
-            // overflow or underflow. With h <= 1 both factors reduce magnitude;
-            // with h > 1, any overflow in the first product also overflows the
-            // final product because the remaining factor is greater than one.
+        // First half of velocity Verlet: produce candidate positions only.
+        for index in 0..self.particles.len() {
+            let particle = self.particles[index];
+            let acceleration = self.current_accelerations[index];
             let acceleration_displacement = if self.fixed_dt_seconds <= 1.0 {
                 acceleration * self.fixed_dt_seconds * half_dt
             } else {
@@ -236,19 +384,44 @@ impl World {
             let next_position = particle.state.position
                 + particle.state.velocity * self.fixed_dt_seconds
                 + acceleration_displacement;
-            let next_velocity = particle.state.velocity + acceleration * self.fixed_dt_seconds;
 
-            if !next_position.is_finite() || !next_velocity.is_finite() {
+            if !acceleration_displacement.is_finite() || !next_position.is_finite() {
                 return Err(SimulationError::StateOverflow);
             }
 
-            self.next_states[index] = NextState {
-                position: next_position,
-                velocity: next_velocity,
-            };
+            self.next_states[index].position = next_position;
         }
 
-        // Commit only after every particle has passed validation. No operation
+        // Evaluate the force field at candidate positions. The per-step applied
+        // forces remain unchanged until the complete step is committed.
+        Self::calculate_accelerations(
+            self.gravity_meters_per_second_squared,
+            self.gravitational_constant_m3_per_kg_s2,
+            self.softening_length_m,
+            &self.particles,
+            &self.next_states,
+            true,
+            &mut self.next_accelerations,
+        )?;
+
+        // Second half of velocity Verlet: complete candidate velocities.
+        for index in 0..self.particles.len() {
+            let particle = self.particles[index];
+            let average_acceleration = Self::average_vectors(
+                self.current_accelerations[index],
+                self.next_accelerations[index],
+            );
+            let next_velocity =
+                particle.state.velocity + average_acceleration * self.fixed_dt_seconds;
+
+            if !average_acceleration.is_finite() || !next_velocity.is_finite() {
+                return Err(SimulationError::StateOverflow);
+            }
+
+            self.next_states[index].velocity = next_velocity;
+        }
+
+        // Commit only after every candidate has passed validation. No operation
         // in this loop allocates or can fail.
         for (particle, next_state) in self.particles.iter_mut().zip(self.next_states.iter()) {
             particle.state.position = next_state.position;
@@ -259,5 +432,152 @@ impl World {
         self.step_index = next_step_index;
         self.elapsed_seconds = next_elapsed_seconds;
         Ok(())
+    }
+
+    fn calculate_accelerations(
+        uniform_acceleration: Vec3,
+        gravitational_constant_m3_per_kg_s2: f64,
+        softening_length_m: f64,
+        particles: &[Particle],
+        next_states: &[NextState],
+        candidate_positions: bool,
+        output: &mut [Vec3],
+    ) -> Result<(), SimulationError> {
+        debug_assert_eq!(particles.len(), next_states.len());
+        debug_assert_eq!(particles.len(), output.len());
+
+        for (index, particle) in particles.iter().enumerate() {
+            let acceleration =
+                uniform_acceleration + particle.accumulated_force / particle.state.mass_kg;
+            if !acceleration.is_finite() {
+                return Err(SimulationError::StateOverflow);
+            }
+            output[index] = acceleration;
+        }
+
+        if gravitational_constant_m3_per_kg_s2 == 0.0 || particles.len() < 2 {
+            return Ok(());
+        }
+
+        // Newton's third law is applied pairwise. Both contributions are
+        // accumulated from the same displacement in a fixed i<j order.
+        for i in 0..particles.len() {
+            for j in (i + 1)..particles.len() {
+                let position_i =
+                    Self::position_at(i, candidate_positions, particles, next_states);
+                let position_j =
+                    Self::position_at(j, candidate_positions, particles, next_states);
+                let displacement = position_j - position_i;
+
+                if !displacement.is_finite() {
+                    return Err(SimulationError::StateOverflow);
+                }
+                if displacement == Vec3::ZERO {
+                    if softening_length_m == 0.0 {
+                        return Err(SimulationError::SingularGravityPair);
+                    }
+                    // The gradient of the softened potential is exactly zero
+                    // at zero displacement, so no pair contribution is needed.
+                    continue;
+                }
+
+                // hypot avoids squaring large finite coordinates. This is the
+                // Plummer radius R = sqrt(|r|^2 + epsilon^2).
+                let softened_distance = displacement.length().hypot(softening_length_m);
+                if !softened_distance.is_finite() || softened_distance <= 0.0 {
+                    return Err(SimulationError::StateOverflow);
+                }
+
+                let inverse_distance = 1.0 / softened_distance;
+                if !inverse_distance.is_finite() {
+                    return Err(SimulationError::StateOverflow);
+                }
+
+                let acceleration_i_scale = Self::scaled_product_four([
+                    gravitational_constant_m3_per_kg_s2,
+                    particles[j].state.mass_kg,
+                    inverse_distance,
+                    inverse_distance,
+                ]);
+                let acceleration_j_scale = Self::scaled_product_four([
+                    gravitational_constant_m3_per_kg_s2,
+                    particles[i].state.mass_kg,
+                    inverse_distance,
+                    inverse_distance,
+                ]);
+                if !acceleration_i_scale.is_finite() || !acceleration_j_scale.is_finite() {
+                    return Err(SimulationError::StateOverflow);
+                }
+
+                let direction = displacement / softened_distance;
+                let acceleration_i = direction * acceleration_i_scale;
+                let acceleration_j = direction * acceleration_j_scale;
+                let updated_i = output[i] + acceleration_i;
+                let updated_j = output[j] - acceleration_j;
+
+                if !direction.is_finite()
+                    || !acceleration_i.is_finite()
+                    || !acceleration_j.is_finite()
+                    || !updated_i.is_finite()
+                    || !updated_j.is_finite()
+                {
+                    return Err(SimulationError::StateOverflow);
+                }
+
+                output[i] = updated_i;
+                output[j] = updated_j;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn position_at(
+        index: usize,
+        candidate_positions: bool,
+        particles: &[Particle],
+        next_states: &[NextState],
+    ) -> Vec3 {
+        if candidate_positions {
+            next_states[index].position
+        } else {
+            particles[index].state.position
+        }
+    }
+
+    // For same-sign inputs, subtracting first keeps the average in range and
+    // preserves equal subnormal values. Opposite-sign inputs are halved before
+    // addition to avoid overflow in their sum.
+    fn average_component(left: f64, right: f64) -> f64 {
+        if left.is_sign_positive() == right.is_sign_positive() {
+            left + (right - left) * 0.5
+        } else {
+            left * 0.5 + right * 0.5
+        }
+    }
+
+    fn average_vectors(left: Vec3, right: Vec3) -> Vec3 {
+        Vec3::new(
+            Self::average_component(left.x, right.x),
+            Self::average_component(left.y, right.y),
+            Self::average_component(left.z, right.z),
+        )
+    }
+
+    // Multiplying the smallest factor by the largest first prevents avoidable
+    // intermediate overflow/underflow in positive four-factor products such as
+    // G*m/r^2 and G*m_i*m_j/r. The final result is still checked by each caller.
+    fn scaled_product_four(mut factors: [f64; 4]) -> f64 {
+        for index in 1..factors.len() {
+            let value = factors[index];
+            let mut insertion_index = index;
+            while insertion_index > 0 && factors[insertion_index - 1] > value {
+                factors[insertion_index] = factors[insertion_index - 1];
+                insertion_index -= 1;
+            }
+            factors[insertion_index] = value;
+        }
+
+        (factors[0] * factors[3]) * (factors[1] * factors[2])
     }
 }

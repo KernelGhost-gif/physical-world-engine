@@ -33,5 +33,9 @@ jobs:
 
       - name: Run tests
         run: cargo test --lib --tests --all-features
-      - name: Run simulation benchmark smoke test
+
+      - name: Run particle-step benchmark smoke test
         run: cargo bench --bench particle_step
+
+      - name: Run pairwise-gravity benchmark smoke test
+        run: cargo bench --bench pairwise_gravity

@@ -15,3 +15,7 @@ path = "src/lib.rs"
 [[bench]]
 name = "particle_step"
 harness = false
+
+[[bench]]
+name = "pairwise_gravity"
+harness = false
