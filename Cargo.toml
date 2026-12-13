@@ -1,0 +1,17 @@
+[package]
+name = "physical-world-engine"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "A deterministic, SI-unit 3D physical simulation core."
+readme = "README.md"
+
+[lib]
+name = "physical_world_engine"
+path = "src/lib.rs"
+
+[dependencies]
+
+[[bench]]
+name = "particle_step"
+harness = false
