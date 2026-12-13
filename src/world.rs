@@ -281,7 +281,8 @@ impl World {
             let external_potential =
                 -state.mass_kg * self.gravity_meters_per_second_squared.dot(state.position);
 
-            if !speed.is_finite() || !kinetic_energy.is_finite() || !external_potential.is_finite() {
+            if !speed.is_finite() || !kinetic_energy.is_finite() || !external_potential.is_finite()
+            {
                 return Err(SimulationError::StateOverflow);
             }
 
