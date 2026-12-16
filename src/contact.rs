@@ -266,10 +266,12 @@ fn candidate_velocity(
         .ok_or(SimulationError::InvalidBodyId)?
         .velocity;
     let velocity_b = match target {
-        CandidateTarget::Body(other) => states
-            .get(other.index)
-            .ok_or(SimulationError::InvalidBodyId)?
-            .velocity,
+        CandidateTarget::Body(other) => {
+            states
+                .get(other.index)
+                .ok_or(SimulationError::InvalidBodyId)?
+                .velocity
+        }
         CandidateTarget::Static(_) => Vec3::ZERO,
     };
 
@@ -326,12 +328,7 @@ pub(crate) fn build_contacts(
                     .ok_or(SimulationError::InvalidBodyId)?
                     .position;
                 let manifold = sphere_sphere_manifold(
-                    pair.body,
-                    body_b,
-                    sphere_a,
-                    sphere_b,
-                    position_a,
-                    position_b,
+                    pair.body, body_b, sphere_a, sphere_b, position_a, position_b,
                 )?;
                 let inverse_mass = 1.0 / particle_b.state.mass_kg;
                 if !inverse_mass.is_finite() {
@@ -380,8 +377,7 @@ pub(crate) fn build_contacts(
             return Err(SimulationError::StateOverflow);
         }
 
-        let (velocity_a, velocity_b) =
-            candidate_velocity(pair.body, pair.target, next_states)?;
+        let (velocity_a, velocity_b) = candidate_velocity(pair.body, pair.target, next_states)?;
         let initial_normal_velocity = (velocity_a - velocity_b).dot(manifold.normal);
         if !initial_normal_velocity.is_finite() {
             return Err(SimulationError::StateOverflow);
@@ -432,33 +428,59 @@ fn apply_impulse(
     }
     let body_a_index = contact.manifold.body.index;
     let half_dt = 0.5 * fixed_dt_seconds;
-    let state_a = states.get(body_a_index).copied().ok_or(SimulationError::InvalidBodyId)?;
+    let state_a = states
+        .get(body_a_index)
+        .copied()
+        .ok_or(SimulationError::InvalidBodyId)?;
     let delta_velocity_a = impulse_on_a * contact.inverse_mass_a;
-    let position_delta_a = if adjust_tangential_position { delta_velocity_a * half_dt } else { Vec3::ZERO };
+    let position_delta_a = if adjust_tangential_position {
+        delta_velocity_a * half_dt
+    } else {
+        Vec3::ZERO
+    };
     let next_velocity_a = state_a.velocity + delta_velocity_a;
     let next_position_a = state_a.position + position_delta_a;
-    if !delta_velocity_a.is_finite() || !position_delta_a.is_finite() || !next_velocity_a.is_finite() || !next_position_a.is_finite() {
+    if !delta_velocity_a.is_finite()
+        || !position_delta_a.is_finite()
+        || !next_velocity_a.is_finite()
+        || !next_position_a.is_finite()
+    {
         return Err(SimulationError::StateOverflow);
     }
     let next_state_b = match contact.manifold.other {
         CandidateTarget::Body(body_b) => {
-            let state_b = states.get(body_b.index).copied().ok_or(SimulationError::InvalidBodyId)?;
+            let state_b = states
+                .get(body_b.index)
+                .copied()
+                .ok_or(SimulationError::InvalidBodyId)?;
             let delta_velocity_b = impulse_on_a * (-contact.inverse_mass_b);
-            let position_delta_b = if adjust_tangential_position { delta_velocity_b * half_dt } else { Vec3::ZERO };
+            let position_delta_b = if adjust_tangential_position {
+                delta_velocity_b * half_dt
+            } else {
+                Vec3::ZERO
+            };
             let next_velocity_b = state_b.velocity + delta_velocity_b;
             let next_position_b = state_b.position + position_delta_b;
-            if !delta_velocity_b.is_finite() || !position_delta_b.is_finite() || !next_velocity_b.is_finite() || !next_position_b.is_finite() {
+            if !delta_velocity_b.is_finite()
+                || !position_delta_b.is_finite()
+                || !next_velocity_b.is_finite()
+                || !next_position_b.is_finite()
+            {
                 return Err(SimulationError::StateOverflow);
             }
             Some((body_b.index, next_velocity_b, next_position_b))
         }
         CandidateTarget::Static(_) => None,
     };
-    let state_a = states.get_mut(body_a_index).ok_or(SimulationError::InvalidBodyId)?;
+    let state_a = states
+        .get_mut(body_a_index)
+        .ok_or(SimulationError::InvalidBodyId)?;
     state_a.velocity = next_velocity_a;
     state_a.position = next_position_a;
     if let Some((index_b, velocity_b, position_b)) = next_state_b {
-        let state_b = states.get_mut(index_b).ok_or(SimulationError::InvalidBodyId)?;
+        let state_b = states
+            .get_mut(index_b)
+            .ok_or(SimulationError::InvalidBodyId)?;
         state_b.velocity = velocity_b;
         state_b.position = position_b;
     }
@@ -490,8 +512,7 @@ pub(crate) fn solve_contacts(
             // Project the accumulated normal impulse onto the nonnegative ray.
             let delta_normal =
                 (contact.target_normal_velocity - normal_velocity) / inverse_mass_sum;
-            let next_normal_impulse =
-                (contact.accumulated_normal_impulse + delta_normal).max(0.0);
+            let next_normal_impulse = (contact.accumulated_normal_impulse + delta_normal).max(0.0);
             if !next_normal_impulse.is_finite() {
                 return Err(SimulationError::StateOverflow);
             }
@@ -513,8 +534,7 @@ pub(crate) fn solve_contacts(
                 candidate_velocity(contact.manifold.body, contact.manifold.other, states)?;
             let relative_velocity = velocity_a - velocity_b;
             let normal_velocity = relative_velocity.dot(contact.manifold.normal);
-            let tangent_velocity =
-                relative_velocity - contact.manifold.normal * normal_velocity;
+            let tangent_velocity = relative_velocity - contact.manifold.normal * normal_velocity;
             let tangent_speed = tangent_velocity.length();
 
             if !tangent_velocity.is_finite() || !tangent_speed.is_finite() {
@@ -525,16 +545,13 @@ pub(crate) fn solve_contacts(
             }
 
             let unconstrained_delta = tangent_velocity * (-1.0 / inverse_mass_sum);
-            let proposed_tangent =
-                contact.accumulated_tangent_impulse + unconstrained_delta;
+            let proposed_tangent = contact.accumulated_tangent_impulse + unconstrained_delta;
             if !unconstrained_delta.is_finite() || !proposed_tangent.is_finite() {
                 return Err(SimulationError::StateOverflow);
             }
 
-            let static_limit = friction_limit(
-                contact.static_friction,
-                contact.accumulated_normal_impulse,
-            );
+            let static_limit =
+                friction_limit(contact.static_friction, contact.accumulated_normal_impulse);
             let proposed_tangent_magnitude = proposed_tangent.length();
             if !proposed_tangent_magnitude.is_finite() {
                 return Err(SimulationError::StateOverflow);
@@ -546,10 +563,8 @@ pub(crate) fn solve_contacts(
                 // Replacing it with a residual-speed impulse would shrink the
                 // accumulated impulse on later PGS passes and cause friction
                 // magnitude oscillation on inclined sliding contacts.
-                let dynamic_limit = friction_limit(
-                    contact.dynamic_friction,
-                    contact.accumulated_normal_impulse,
-                );
+                let dynamic_limit =
+                    friction_limit(contact.dynamic_friction, contact.accumulated_normal_impulse);
                 if proposed_tangent_magnitude > dynamic_limit {
                     proposed_tangent * (dynamic_limit / proposed_tangent_magnitude)
                 } else {
@@ -565,8 +580,7 @@ pub(crate) fn solve_contacts(
             if !next_tangent_impulse.is_finite() {
                 return Err(SimulationError::StateOverflow);
             }
-            let applied_tangent =
-                next_tangent_impulse - contact.accumulated_tangent_impulse;
+            let applied_tangent = next_tangent_impulse - contact.accumulated_tangent_impulse;
             contact.accumulated_tangent_impulse = next_tangent_impulse;
 
             if applied_tangent != Vec3::ZERO {
@@ -579,8 +593,7 @@ pub(crate) fn solve_contacts(
     // velocities. It is deliberately separate from the restitution/friction
     // impulse solve and therefore cannot create artificial kinetic bounce.
     for contact in contacts.iter() {
-        let penetration =
-            contact.manifold.penetration_depth_m - CONTACT_SLOP_METRES;
+        let penetration = contact.manifold.penetration_depth_m - CONTACT_SLOP_METRES;
         if penetration <= 0.0 {
             continue;
         }
@@ -589,8 +602,7 @@ pub(crate) fn solve_contacts(
         if !inverse_mass_sum.is_finite() || inverse_mass_sum <= 0.0 {
             return Err(SimulationError::StateOverflow);
         }
-        let correction_magnitude =
-            POSITION_CORRECTION_FRACTION * penetration / inverse_mass_sum;
+        let correction_magnitude = POSITION_CORRECTION_FRACTION * penetration / inverse_mass_sum;
         let correction = contact.manifold.normal * correction_magnitude;
         if !correction.is_finite() {
             return Err(SimulationError::StateOverflow);

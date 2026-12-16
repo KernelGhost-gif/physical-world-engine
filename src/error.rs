@@ -78,14 +78,18 @@ impl fmt::Display for SimulationError {
             Self::NonFiniteVelocity => "particle velocity must contain only finite values",
             Self::NonFiniteForce => "applied force must contain only finite values",
             Self::InvalidBodyId => "body identifier does not exist in this world",
-            Self::InvalidStaticColliderId => "static collider identifier does not exist in this world",
+            Self::InvalidStaticColliderId => {
+                "static collider identifier does not exist in this world"
+            },
             Self::ForceOverflow => "accumulated force would become non-finite",
             Self::StateOverflow => "simulation calculation would produce a non-finite result",
             Self::TimeOverflow => "simulation time would become non-finite",
             Self::StepCounterOverflow => "simulation step counter overflowed",
             Self::WorldIdOverflow => "world identifier space is exhausted",
             Self::AllocationFailed => "unable to reserve simulation storage during setup",
-            Self::InvalidColliderRadius => "sphere collider radius must be finite and greater than zero",
+            Self::InvalidColliderRadius => {
+                "sphere collider radius must be finite and greater than zero"
+            },
             Self::InvalidRestitution => "restitution must be finite and in the range [0, 1]",
             Self::InvalidStaticFriction => "static friction must be finite and nonnegative",
             Self::InvalidDynamicFriction => {
@@ -95,9 +99,7 @@ impl fmt::Display for SimulationError {
             Self::InvalidPlaneOffset => "static plane offset must be finite",
             Self::InvalidAabbBounds => "static AABB bounds must be finite and ordered",
             Self::UnsupportedSceneVersion => "scene schema version is not supported",
-            Self::UnsupportedCoordinateConvention => {
-                "scene coordinate convention is not supported"
-            }
+            Self::UnsupportedCoordinateConvention => "scene coordinate convention is not supported",
             Self::InvalidContactCapacity => "contact-pair capacity must be greater than zero",
             Self::ContactCapacityExceeded => {
                 "broad-phase candidate count exceeded preallocated contact capacity"

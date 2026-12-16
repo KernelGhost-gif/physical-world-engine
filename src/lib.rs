@@ -17,7 +17,9 @@ mod scene;
 mod world;
 
 pub use broadphase::{CandidatePair, CandidateTarget};
-pub use collider::{Material, SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane};
+pub use collider::{
+    Material, SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane,
+};
 pub use contact::ContactManifold;
 pub use error::SimulationError;
 pub use math::Vec3;

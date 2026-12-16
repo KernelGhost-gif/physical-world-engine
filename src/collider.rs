@@ -107,11 +107,7 @@ pub struct StaticPlane {
 
 impl StaticPlane {
     /// Creates a plane from a finite non-zero normal and finite offset.
-    pub fn new(
-        normal: Vec3,
-        offset_m: f64,
-        material: Material,
-    ) -> Result<Self, SimulationError> {
+    pub fn new(normal: Vec3, offset_m: f64, material: Material) -> Result<Self, SimulationError> {
         if !normal.is_finite() {
             return Err(SimulationError::InvalidPlaneNormal);
         }
@@ -140,10 +136,7 @@ impl StaticPlane {
 
     pub(crate) fn validate(self) -> Result<(), SimulationError> {
         let length = self.normal.length();
-        if !self.normal.is_finite()
-            || !length.is_finite()
-            || (length - 1.0).abs() > 1.0e-10
-        {
+        if !self.normal.is_finite() || !length.is_finite() || (length - 1.0).abs() > 1.0e-10 {
             return Err(SimulationError::InvalidPlaneNormal);
         }
         if !self.offset_m.is_finite() {

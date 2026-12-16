@@ -94,10 +94,7 @@ pub struct SceneSpec {
 impl SceneSpec {
     /// Creates an empty version-1 scene using the engine's SI, Y-up convention.
     #[must_use]
-    pub fn new(
-        fixed_dt_seconds: f64,
-        gravity_meters_per_second_squared: Vec3,
-    ) -> Self {
+    pub fn new(fixed_dt_seconds: f64, gravity_meters_per_second_squared: Vec3) -> Self {
         Self {
             schema_version: SCENE_SCHEMA_VERSION,
             coordinate_convention: CoordinateConvention::RightHandedYUpMetres,

@@ -196,18 +196,16 @@ pub(crate) fn generate_candidates(
                     })
                 }
                 (ProxyKind::Dynamic(body), ProxyKind::Static(collider))
-                | (ProxyKind::Static(collider), ProxyKind::Dynamic(body)) => {
-                    Some(CandidatePair {
-                        body: BodyId {
-                            world_id,
-                            index: body,
-                        },
-                        target: CandidateTarget::Static(StaticColliderId {
-                            world_id,
-                            index: collider,
-                        }),
-                    })
-                }
+                | (ProxyKind::Static(collider), ProxyKind::Dynamic(body)) => Some(CandidatePair {
+                    body: BodyId {
+                        world_id,
+                        index: body,
+                    },
+                    target: CandidateTarget::Static(StaticColliderId {
+                        world_id,
+                        index: collider,
+                    }),
+                }),
                 (ProxyKind::Static(_), ProxyKind::Static(_)) => None,
             };
 

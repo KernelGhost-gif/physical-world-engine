@@ -1,9 +1,8 @@
 use std::collections::HashSet;
 
 use physical_world_engine::{
-    CandidatePair, CandidateTarget, CoordinateConvention, DynamicBodySpec, Material,
-    SceneSpec, SimulationError, SphereCollider, StaticAabb, StaticColliderSpec,
-    StaticPlane, Vec3, World,
+    CandidatePair, CandidateTarget, CoordinateConvention, DynamicBodySpec, Material, SceneSpec,
+    SimulationError, SphereCollider, StaticAabb, StaticColliderSpec, StaticPlane, Vec3, World,
 };
 
 fn material(restitution: f64, static_friction: f64, dynamic_friction: f64) -> Material {
@@ -21,9 +20,7 @@ fn add_plane_world(
 ) -> (World, physical_world_engine::BodyId) {
     let mut world = World::new(dt, gravity).unwrap();
     world
-        .add_static_plane(
-            StaticPlane::new(Vec3::new(0.0, 1.0, 0.0), 0.0, plane_material).unwrap(),
-        )
+        .add_static_plane(StaticPlane::new(Vec3::new(0.0, 1.0, 0.0), 0.0, plane_material).unwrap())
         .unwrap();
     let body = world.add_particle(position, velocity, 1.0).unwrap();
     world
@@ -32,11 +29,7 @@ fn add_plane_world(
     (world, body)
 }
 
-fn collect_bounce_peaks(
-    restitution: f64,
-    initial_drop_height: f64,
-    peak_count: usize,
-) -> Vec<f64> {
+fn collect_bounce_peaks(restitution: f64, initial_drop_height: f64, peak_count: usize) -> Vec<f64> {
     let dt = 0.001;
     let mat = material(restitution, 0.0, 0.0);
     let (mut world, body) = add_plane_world(
@@ -78,7 +71,11 @@ fn collect_bounce_peaks(
 fn elastic_sphere_plane_bounce_returns_to_initial_drop_height() {
     let peaks = collect_bounce_peaks(1.0, 2.0, 1);
     assert_eq!(peaks.len(), 1);
-    assert!((peaks[0] - 2.0).abs() < 0.02, "bounce height was {}", peaks[0]);
+    assert!(
+        (peaks[0] - 2.0).abs() < 0.02,
+        "bounce height was {}",
+        peaks[0]
+    );
 }
 
 #[test]
@@ -176,7 +173,10 @@ fn isolated_inelastic_collision_does_not_increase_mechanical_energy() {
     let before = world.total_energy_joules().unwrap();
     world.step_fixed().unwrap();
     let after = world.total_energy_joules().unwrap();
-    assert!(after <= before + 1.0e-12, "energy increased from {before} to {after}");
+    assert!(
+        after <= before + 1.0e-12,
+        "energy increased from {before} to {after}"
+    );
 }
 
 #[test]
@@ -225,16 +225,17 @@ fn sliding_on_flat_plane_has_coulomb_deceleration_and_correct_stopping_distance(
     assert!((stopping_distance - analytical_distance).abs() < 0.015);
 }
 
-fn inclined_plane_world(angle_radians: f64, material: Material) -> (World, physical_world_engine::BodyId, Vec3) {
+fn inclined_plane_world(
+    angle_radians: f64,
+    material: Material,
+) -> (World, physical_world_engine::BodyId, Vec3) {
     let normal = Vec3::new(-angle_radians.sin(), angle_radians.cos(), 0.0);
     let downhill = Vec3::new(angle_radians.cos(), angle_radians.sin(), 0.0);
     let mut world = World::new(0.001, Vec3::new(0.0, -9.81, 0.0)).unwrap();
     world
         .add_static_plane(StaticPlane::new(normal, 0.0, material).unwrap())
         .unwrap();
-    let body = world
-        .add_particle(normal * 0.5, Vec3::ZERO, 1.0)
-        .unwrap();
+    let body = world.add_particle(normal * 0.5, Vec3::ZERO, 1.0).unwrap();
     world
         .add_sphere_collider(body, SphereCollider::new(0.5, material).unwrap())
         .unwrap();
@@ -253,7 +254,17 @@ fn static_friction_holds_sphere_on_incline_below_critical_angle() {
     let state = world.particle(body).unwrap();
     assert!(state.velocity.length() < 1.0e-6);
     // Static friction must cancel tangential position drift as well as velocity.
-    assert!(state.position.dot(Vec3::new(20.0_f64.to_radians().cos(), 20.0_f64.to_radians().sin(), 0.0)).abs() < 1.0e-6);
+    assert!(
+        state
+            .position
+            .dot(Vec3::new(
+                20.0_f64.to_radians().cos(),
+                20.0_f64.to_radians().sin(),
+                0.0
+            ))
+            .abs()
+            < 1.0e-6
+    );
 }
 
 #[test]
@@ -288,8 +299,16 @@ fn resting_contact_remains_stable_for_two_thousand_steps() {
     }
 
     let state = world.particle(body).unwrap();
-    assert!(state.position.y >= 0.497, "resting body sank to {}", state.position.y);
-    assert!(state.position.y <= 0.502, "resting body floated to {}", state.position.y);
+    assert!(
+        state.position.y >= 0.497,
+        "resting body sank to {}",
+        state.position.y
+    );
+    assert!(
+        state.position.y <= 0.502,
+        "resting body floated to {}",
+        state.position.y
+    );
     assert!(state.velocity.length() < 1.0e-7);
     let final_energy = world.total_energy_joules().unwrap();
     assert!(final_energy <= initial_energy + 1.0e-5);
@@ -300,12 +319,7 @@ fn run_aabb_contact(position: Vec3, radius: f64) -> (Vec3, Vec3, f64) {
     let mut world = World::new(0.01, Vec3::ZERO).unwrap();
     world
         .add_static_aabb(
-            StaticAabb::new(
-                Vec3::new(-1.0, -1.0, -1.0),
-                Vec3::new(1.0, 1.0, 1.0),
-                mat,
-            )
-            .unwrap(),
+            StaticAabb::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0), mat).unwrap(),
         )
         .unwrap();
     let body = world.add_particle(position, Vec3::ZERO, 1.0).unwrap();
@@ -316,7 +330,11 @@ fn run_aabb_contact(position: Vec3, radius: f64) -> (Vec3, Vec3, f64) {
 
     let manifold = world.contact_manifolds().next().unwrap();
     let state = world.particle(body).unwrap();
-    (state.position, manifold.normal, manifold.penetration_depth_m)
+    (
+        state.position,
+        manifold.normal,
+        manifold.penetration_depth_m,
+    )
 }
 
 #[test]
@@ -339,8 +357,7 @@ fn sphere_aabb_face_edge_corner_and_embedded_manifolds_are_finite() {
     assert!(corner_penetration > 0.0);
     assert!(corner_position.x > 1.3);
 
-    let (inside_position, inside_normal, inside_penetration) =
-        run_aabb_contact(Vec3::ZERO, 0.5);
+    let (inside_position, inside_normal, inside_penetration) = run_aabb_contact(Vec3::ZERO, 0.5);
     assert!(inside_normal.is_finite());
     assert!(inside_normal.x < -0.99);
     assert!(inside_penetration > 1.0);
@@ -356,12 +373,7 @@ fn broad_phase_candidates_are_deterministic_and_include_all_brute_force_contacts
         .unwrap();
     let box_id = world
         .add_static_aabb(
-            StaticAabb::new(
-                Vec3::new(-0.5, -0.5, -0.5),
-                Vec3::new(0.5, 0.5, 0.5),
-                mat,
-            )
-            .unwrap(),
+            StaticAabb::new(Vec3::new(-0.5, -0.5, -0.5), Vec3::new(0.5, 0.5, 0.5), mat).unwrap(),
         )
         .unwrap();
 
@@ -619,9 +631,7 @@ fn contact_stage_error_rolls_back_and_world_can_recover() {
     world
         .add_sphere_collider(heavy, SphereCollider::new(0.5, mat).unwrap())
         .unwrap();
-    world
-        .apply_force(heavy, Vec3::new(1.0, 0.0, 0.0))
-        .unwrap();
+    world.apply_force(heavy, Vec3::new(1.0, 0.0, 0.0)).unwrap();
 
     let before_light = world.particle(light).unwrap();
     let before_heavy = world.particle(heavy).unwrap();
@@ -652,8 +662,12 @@ fn coincident_sphere_centers_use_a_deterministic_finite_fallback_normal() {
     let mut world = World::new(0.01, Vec3::ZERO).unwrap();
     let a = world.add_particle(Vec3::ZERO, Vec3::ZERO, 1.0).unwrap();
     let b = world.add_particle(Vec3::ZERO, Vec3::ZERO, 1.0).unwrap();
-    world.add_sphere_collider(a, SphereCollider::new(0.5, mat).unwrap()).unwrap();
-    world.add_sphere_collider(b, SphereCollider::new(0.5, mat).unwrap()).unwrap();
+    world
+        .add_sphere_collider(a, SphereCollider::new(0.5, mat).unwrap())
+        .unwrap();
+    world
+        .add_sphere_collider(b, SphereCollider::new(0.5, mat).unwrap())
+        .unwrap();
 
     world.step_fixed().unwrap();
     let contact = world.contact_manifolds().next().unwrap();
@@ -666,20 +680,22 @@ fn coincident_sphere_centers_use_a_deterministic_finite_fallback_normal() {
 fn grazing_plane_contact_is_finite_and_static_static_pairs_are_ignored() {
     let mat = material(0.0, 0.5, 0.3);
     let mut world = World::new(0.01, Vec3::ZERO).unwrap();
-    world.add_static_plane(StaticPlane::new(Vec3::new(0.0, 2.0, 0.0), 0.0, mat).unwrap()).unwrap();
-    world.add_static_aabb(StaticAabb::new(
-        Vec3::new(-1.0, -1.0, -1.0),
-        Vec3::new(1.0, 1.0, 1.0),
-        mat,
-    ).unwrap()).unwrap();
+    world
+        .add_static_plane(StaticPlane::new(Vec3::new(0.0, 2.0, 0.0), 0.0, mat).unwrap())
+        .unwrap();
+    world
+        .add_static_aabb(
+            StaticAabb::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0), mat).unwrap(),
+        )
+        .unwrap();
     assert!(world.broad_phase_candidates().unwrap().is_empty());
 
-    let body = world.add_particle(
-        Vec3::new(2.0, 0.5, 0.0),
-        Vec3::new(1.0, 0.0, 0.0),
-        1.0,
-    ).unwrap();
-    world.add_sphere_collider(body, SphereCollider::new(0.5, mat).unwrap()).unwrap();
+    let body = world
+        .add_particle(Vec3::new(2.0, 0.5, 0.0), Vec3::new(1.0, 0.0, 0.0), 1.0)
+        .unwrap();
+    world
+        .add_sphere_collider(body, SphereCollider::new(0.5, mat).unwrap())
+        .unwrap();
     world.step_fixed().unwrap();
 
     let contact = world.contact_manifolds().next().unwrap();
@@ -701,19 +717,24 @@ fn zero_radius_spheres_are_rejected() {
 fn broad_phase_padding_keeps_speculative_near_contacts() {
     let mat = material(0.0, 0.0, 0.0);
     let mut world = World::new(0.01, Vec3::ZERO).unwrap();
-    let a = world
-        .add_particle(Vec3::ZERO, Vec3::ZERO, 1.0)
-        .unwrap();
+    let a = world.add_particle(Vec3::ZERO, Vec3::ZERO, 1.0).unwrap();
     let b = world
         .add_particle(Vec3::new(1.0005, 0.0, 0.0), Vec3::ZERO, 1.0)
         .unwrap();
-    world.add_sphere_collider(a, SphereCollider::new(0.5, mat).unwrap()).unwrap();
-    world.add_sphere_collider(b, SphereCollider::new(0.5, mat).unwrap()).unwrap();
+    world
+        .add_sphere_collider(a, SphereCollider::new(0.5, mat).unwrap())
+        .unwrap();
+    world
+        .add_sphere_collider(b, SphereCollider::new(0.5, mat).unwrap())
+        .unwrap();
 
-    assert!(world.broad_phase_candidates().unwrap().contains(&CandidatePair {
-        body: a,
-        target: CandidateTarget::Body(b),
-    }));
+    assert!(world
+        .broad_phase_candidates()
+        .unwrap()
+        .contains(&CandidatePair {
+            body: a,
+            target: CandidateTarget::Body(b),
+        }));
     world.step_fixed().unwrap();
     let contact = world.contact_manifolds().next().unwrap();
     assert!((contact.penetration_depth_m + 0.0005).abs() < 1.0e-12);
@@ -738,7 +759,10 @@ fn contact_capacity_overflow_is_transactional_and_recoverable() {
         .map(|body| world.particle(*body).unwrap())
         .collect();
 
-    assert_eq!(world.step_fixed(), Err(SimulationError::ContactCapacityExceeded));
+    assert_eq!(
+        world.step_fixed(),
+        Err(SimulationError::ContactCapacityExceeded)
+    );
     for (body, state) in bodies.iter().zip(before.iter()) {
         assert_eq!(world.particle(*body).unwrap(), *state);
     }

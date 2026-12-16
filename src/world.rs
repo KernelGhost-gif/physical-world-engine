@@ -266,7 +266,6 @@ impl World {
         self.elapsed_seconds
     }
 
-
     /// Reserves the maximum number of broad-phase candidates and contact
     /// constraints that may be stored during one step.
     ///
@@ -418,9 +417,7 @@ impl World {
     /// This diagnostic/setup interface does not advance simulation state. The
     /// returned slice is canonical and remains valid until the next mutable
     /// operation on this World.
-    pub fn broad_phase_candidates(
-        &mut self,
-    ) -> Result<&[CandidatePair], SimulationError> {
+    pub fn broad_phase_candidates(&mut self) -> Result<&[CandidatePair], SimulationError> {
         generate_candidates(
             self.world_id,
             &self.particles,
@@ -433,7 +430,8 @@ impl World {
         Ok(&self.candidate_pairs)
     }
 
-    /// Iterates over the contact manifolds produced by the last successful step.
+    /// Iterates over manifolds from the most recent completed contact pass.
+    /// An unsuccessful pass clears this view.
     #[must_use]
     pub fn contact_manifolds(&self) -> impl Iterator<Item = &ContactManifold> {
         self.contacts.iter().map(|contact| &contact.manifold)
