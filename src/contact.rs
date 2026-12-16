@@ -289,6 +289,7 @@ pub(crate) fn build_contacts(
     next_states: &[NextState],
     pairs: &[CandidatePair],
     contacts: &mut Vec<ContactConstraint>,
+    contact_capacity: usize,
 ) -> Result<(), SimulationError> {
     contacts.clear();
 
@@ -389,7 +390,7 @@ pub(crate) fn build_contacts(
                 0.0
             };
 
-        if contacts.len() >= contacts.capacity() {
+        if contacts.len() >= contact_capacity {
             return Err(SimulationError::ContactCapacityExceeded);
         }
         contacts.push(ContactConstraint {

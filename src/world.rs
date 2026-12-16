@@ -427,6 +427,7 @@ impl World {
             false,
             &mut self.proxies,
             &mut self.candidate_pairs,
+            self.contact_pair_capacity,
         )?;
         Ok(&self.candidate_pairs)
     }
@@ -710,6 +711,7 @@ impl World {
             true,
             &mut self.proxies,
             &mut self.candidate_pairs,
+            self.contact_pair_capacity,
         )?;
         build_contacts(
             self.world_id,
@@ -718,6 +720,7 @@ impl World {
             &self.next_states,
             &self.candidate_pairs,
             &mut self.contacts,
+            self.contact_pair_capacity,
         )?;
         solve_contacts(
             &mut self.contacts,

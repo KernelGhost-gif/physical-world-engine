@@ -118,6 +118,7 @@ pub(crate) fn generate_candidates(
     swept: bool,
     proxies: &mut Vec<Proxy>,
     pairs: &mut Vec<CandidatePair>,
+    pair_capacity: usize,
 ) -> Result<(), SimulationError> {
     proxies.clear();
     pairs.clear();
@@ -210,7 +211,7 @@ pub(crate) fn generate_candidates(
             };
 
             if let Some(pair) = pair {
-                if pairs.len() >= pairs.capacity() {
+                if pairs.len() >= pair_capacity {
                     return Err(SimulationError::ContactCapacityExceeded);
                 }
                 pairs.push(pair);
