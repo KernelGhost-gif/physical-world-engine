@@ -40,6 +40,10 @@ pub(crate) struct Proxy {
     kind: ProxyKind,
 }
 
+/// Padding matches the narrow-phase contact slop so speculative near contacts
+/// are not omitted by the conservative broad phase.
+const BROAD_PHASE_PADDING_METRES: f64 = 1.0e-3;
+
 fn push_proxy(proxies: &mut Vec<Proxy>, proxy: Proxy) -> Result<(), SimulationError> {
     if proxies.len() >= proxies.capacity() {
         return Err(SimulationError::AllocationFailed);
@@ -71,7 +75,7 @@ fn dynamic_bounds(
     } else {
         start
     };
-    let radius = collider.radius_m;
+    let radius = collider.radius_m + BROAD_PHASE_PADDING_METRES;
 
     let min = Vec3::new(
         start.x.min(end.x) - radius,

@@ -112,8 +112,11 @@ impl StaticPlane {
         offset_m: f64,
         material: Material,
     ) -> Result<Self, SimulationError> {
-        if !normal.is_finite() || !offset_m.is_finite() {
+        if !normal.is_finite() {
             return Err(SimulationError::InvalidPlaneNormal);
+        }
+        if !offset_m.is_finite() {
+            return Err(SimulationError::InvalidPlaneOffset);
         }
         material.validate()?;
 

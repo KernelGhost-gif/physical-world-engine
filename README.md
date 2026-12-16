@@ -20,7 +20,7 @@ A deterministic, dependency-free Rust 2021 library using SI units and f64 physic
 
 The first terrestrial contact model is translational-only. It does not model angular velocity, rotational inertia, spin friction, rolling resistance, or torque.
 
-The deterministic broad phase uses Sweep-and-Prune on X, then checks Y and Z overlap. Sphere proxy bounds are expanded by radius and swept between current and candidate positions. Static planes are always candidates; static AABBs use their exact bounds. Candidate pairs are canonicalized by world-local insertion IDs. Static-static pairs are ignored.
+The deterministic broad phase uses Sweep-and-Prune on X, then checks Y and Z overlap. Sphere proxy bounds are expanded by radius plus the 1 mm contact slop and swept between current and candidate positions. Static planes are always candidates; static AABBs use their exact bounds. Candidate pairs are canonicalized by world-local insertion IDs. Static-static pairs are ignored.
 
 The narrow phase generates one-point manifolds for sphere-sphere, sphere-plane, and sphere-AABB. Coincident sphere centers use a deterministic +X fallback normal. Sphere centers inside an AABB are projected outward through the nearest face using the fixed -X,+X,-Y,+Y,-Z,+Z tie-break order.
 

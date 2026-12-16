@@ -696,3 +696,57 @@ fn zero_radius_spheres_are_rejected() {
         Some(SimulationError::InvalidColliderRadius)
     );
 }
+
+#[test]
+fn broad_phase_padding_keeps_speculative_near_contacts() {
+    let mat = material(0.0, 0.0, 0.0);
+    let mut world = World::new(0.01, Vec3::ZERO).unwrap();
+    let a = world
+        .add_particle(Vec3::ZERO, Vec3::ZERO, 1.0)
+        .unwrap();
+    let b = world
+        .add_particle(Vec3::new(1.0005, 0.0, 0.0), Vec3::ZERO, 1.0)
+        .unwrap();
+    world.add_sphere_collider(a, SphereCollider::new(0.5, mat).unwrap()).unwrap();
+    world.add_sphere_collider(b, SphereCollider::new(0.5, mat).unwrap()).unwrap();
+
+    assert!(world.broad_phase_candidates().unwrap().contains(&CandidatePair {
+        body: a,
+        target: CandidateTarget::Body(b),
+    }));
+    world.step_fixed().unwrap();
+    let contact = world.contact_manifolds().next().unwrap();
+    assert!((contact.penetration_depth_m + 0.0005).abs() < 1.0e-12);
+}
+
+#[test]
+fn contact_capacity_overflow_is_transactional_and_recoverable() {
+    let mat = material(0.0, 0.0, 0.0);
+    let mut world = World::new(0.01, Vec3::ZERO).unwrap();
+    world.reserve_contact_pair_capacity(1).unwrap();
+    let mut bodies = Vec::new();
+
+    for _ in 0..3 {
+        let body = world.add_particle(Vec3::ZERO, Vec3::ZERO, 1.0).unwrap();
+        world
+            .add_sphere_collider(body, SphereCollider::new(0.5, mat).unwrap())
+            .unwrap();
+        bodies.push(body);
+    }
+    let before: Vec<_> = bodies
+        .iter()
+        .map(|body| world.particle(*body).unwrap())
+        .collect();
+
+    assert_eq!(world.step_fixed(), Err(SimulationError::ContactCapacityExceeded));
+    for (body, state) in bodies.iter().zip(before.iter()) {
+        assert_eq!(world.particle(*body).unwrap(), *state);
+    }
+    assert_eq!(world.step_index(), 0);
+    assert_eq!(world.elapsed_seconds(), 0.0);
+    assert!(world.contact_manifolds().next().is_none());
+
+    world.reserve_contact_pair_capacity(8).unwrap();
+    world.step_fixed().unwrap();
+    assert_eq!(world.step_index(), 1);
+}

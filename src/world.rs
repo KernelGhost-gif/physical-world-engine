@@ -671,39 +671,13 @@ impl World {
             self.next_states[index].velocity = next_velocity;
         }
 
-        // Contacts operate only on candidate states. A failure in broad-phase,
-        // narrow-phase, impulse solving, or positional correction therefore
-        // leaves all live particle state and pending forces untouched.
-        let has_sphere_colliders = self
-            .particles
-            .iter()
-            .any(|particle| particle.sphere_collider.is_some());
-        if has_sphere_colliders {
-            generate_candidates(
-                self.world_id,
-                &self.particles,
-                &self.static_colliders,
-                &self.next_states,
-                true,
-                &mut self.proxies,
-                &mut self.candidate_pairs,
-            )?;
-            build_contacts(
-                self.world_id,
-                &self.particles,
-                &self.static_colliders,
-                &self.next_states,
-                &self.candidate_pairs,
-                &mut self.contacts,
-            )?;
-            solve_contacts(
-                &mut self.contacts,
-                &mut self.next_states,
-                self.fixed_dt_seconds,
-            )?;
-        } else {
+        // Contacts operate only on candidate states. On an error, reusable
+        // broad- and narrow-phase buffers are cleared so a retry starts clean.
+        if let Err(error) = self.process_contacts() {
+            self.proxies.clear();
             self.candidate_pairs.clear();
             self.contacts.clear();
+            return Err(error);
         }
 
         // Commit only after every candidate has passed validation. No operation
