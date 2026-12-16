@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
-    broadphase::{generate_candidates, CandidatePair, Proxy},
+    broadphase::{generate_candidates, BroadPhaseConfig, CandidatePair, Proxy},
     collider::{SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane},
     contact::{build_contacts, solve_contacts, ContactConstraint, ContactManifold},
     error::SimulationError,
@@ -420,14 +420,16 @@ impl World {
     /// operation on this World.
     pub fn broad_phase_candidates(&mut self) -> Result<&[CandidatePair], SimulationError> {
         generate_candidates(
-            self.world_id,
+            BroadPhaseConfig {
+                world_id: self.world_id,
+                swept: false,
+                pair_capacity: self.contact_pair_capacity,
+            },
             &self.particles,
             &self.static_colliders,
             &self.next_states,
-            false,
             &mut self.proxies,
             &mut self.candidate_pairs,
-            self.contact_pair_capacity,
         )?;
         Ok(&self.candidate_pairs)
     }
@@ -704,14 +706,16 @@ impl World {
         }
 
         generate_candidates(
-            self.world_id,
+            BroadPhaseConfig {
+                world_id: self.world_id,
+                swept: true,
+                pair_capacity: self.contact_pair_capacity,
+            },
             &self.particles,
             &self.static_colliders,
             &self.next_states,
-            true,
             &mut self.proxies,
             &mut self.candidate_pairs,
-            self.contact_pair_capacity,
         )?;
         build_contacts(
             self.world_id,

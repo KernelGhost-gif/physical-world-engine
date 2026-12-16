@@ -40,6 +40,14 @@ pub(crate) struct Proxy {
     kind: ProxyKind,
 }
 
+/// Immutable controls for one broad-phase candidate pass.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BroadPhaseConfig {
+    pub(crate) world_id: u64,
+    pub(crate) swept: bool,
+    pub(crate) pair_capacity: usize,
+}
+
 /// Padding matches the narrow-phase contact slop so speculative near contacts
 /// are not omitted by the conservative broad phase.
 const BROAD_PHASE_PADDING_METRES: f64 = 1.0e-3;
@@ -111,14 +119,12 @@ fn static_bounds(collider: StaticCollider) -> (Vec3, Vec3) {
 /// reserved during setup. With swept=true, dynamic proxy bounds enclose both
 /// the current and candidate sphere positions.
 pub(crate) fn generate_candidates(
-    world_id: u64,
+    config: BroadPhaseConfig,
     particles: &[Particle],
     static_colliders: &[StaticCollider],
     next_states: &[NextState],
-    swept: bool,
     proxies: &mut Vec<Proxy>,
     pairs: &mut Vec<CandidatePair>,
-    pair_capacity: usize,
 ) -> Result<(), SimulationError> {
     proxies.clear();
     pairs.clear();
@@ -129,7 +135,7 @@ pub(crate) fn generate_candidates(
         }
 
         let next = next_states.get(index).copied();
-        let (min, max) = dynamic_bounds(particle, next, swept)?;
+        let (min, max) = dynamic_bounds(particle, next, config.swept)?;
         push_proxy(
             proxies,
             Proxy {
@@ -187,11 +193,11 @@ pub(crate) fn generate_candidates(
                     let (first, second) = if a < b { (a, b) } else { (b, a) };
                     Some(CandidatePair {
                         body: BodyId {
-                            world_id,
+                            world_id: config.world_id,
                             index: first,
                         },
                         target: CandidateTarget::Body(BodyId {
-                            world_id,
+                            world_id: config.world_id,
                             index: second,
                         }),
                     })
@@ -211,7 +217,7 @@ pub(crate) fn generate_candidates(
             };
 
             if let Some(pair) = pair {
-                if pairs.len() >= pair_capacity {
+                if pairs.len() >= config.pair_capacity {
                     return Err(SimulationError::ContactCapacityExceeded);
                 }
                 pairs.push(pair);
