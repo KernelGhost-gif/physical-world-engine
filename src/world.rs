@@ -382,6 +382,7 @@ impl World {
         &mut self,
         collider: StaticCollider,
     ) -> Result<StaticColliderId, SimulationError> {
+        collider.validate()?;
         self.ensure_contact_capacity_initialized()?;
         self.static_colliders
             .try_reserve(1)
@@ -432,7 +433,6 @@ impl World {
 
     /// Iterates over manifolds from the most recent completed contact pass.
     /// An unsuccessful pass clears this view.
-    #[must_use]
     pub fn contact_manifolds(&self) -> impl Iterator<Item = &ContactManifold> {
         self.contacts.iter().map(|contact| &contact.manifold)
     }

@@ -42,7 +42,7 @@ The \`SceneSpec\` type is the dependency-free versioned boundary between a video
 - Candidate pairs and contacts are processed in canonical insertion-derived order.
 - Repeated runs with identical inputs and the same executable produce identical trajectories. Cross-platform bitwise identity is not promised.
 
-The SAP broad phase is a conservative candidate generator, not continuous collision detection. Swept proxy bounds prevent broad-phase omission for a pair whose shapes cross during a step, but the current narrow phase resolves endpoint manifolds only. Fast bodies can still tunnel through thin finite geometry; time-of-impact CCD and substepping are planned separately.
+The SAP broad phase is conservative for endpoint overlap. Each proxy spans the current and candidate sphere centers, expanded by radius and contact slop; this is an endpoint-chord bound, not a full swept-volume or time-of-impact test. Under acceleration, the true trajectory can leave that bound between endpoints, and the current narrow phase resolves endpoint manifolds only. Fast bodies can still tunnel through thin finite geometry; trajectory bounds, time-of-impact CCD, and substepping are planned separately.
 
 The contact solver is translational. The first version has no angular effective mass. Restitution and friction impulses are velocity-level; split positional correction does not directly alter velocity. As with other discrete-time solvers, total mechanical energy is not guaranteed to be monotonic in every externally driven or position-projected scene. Isolated collision tests verify dissipative or elastic impulse behavior within floating-point tolerance.
 
