@@ -1,98 +1,97 @@
 # physical-world-engine
 
-An AI-powered physical world reconstruction and simulation engine that transforms real-world video into interactive 3D environments with inferred geometry, physical properties, motion dynamics, and experimentally verifiable simulations.
+An AI-powered physical world reconstruction and simulation engine that transforms real-world video into experimentally simulatable 3D environments with inferred geometry, physical properties, and motion dynamics.
 
 ## Current implementation
 
-The engine is a deterministic, dependency-free Rust 2021 library for three-dimensional point-mass dynamics. The simulation kernel is independent of video reconstruction, machine learning, rendering, and platform-specific I/O.
+A deterministic, dependency-free Rust 2021 library using SI units and f64 physical state. It includes point-mass dynamics, opt-in pairwise Newtonian gravity for compatibility, translational sphere contact, static planes and AABBs, and a versioned scene-ingestion boundary.
 
 ### Physical conventions
 
-- Three spatial dimensions in a right-handed XYZ coordinate system, with +Y upward.
-- SI units: metres, kilograms, seconds, newtons, and joules.
-- IEEE-754 f64 for physical state.
-- Particle masses are finite and strictly positive. Zero-mass and static particles are not modeled.
-- A world has one finite, positive fixed timestep.
-- The uniform acceleration field and accumulated one-step forces are held constant during each step.
-- Pairwise Newtonian gravity is opt-in. The default gravitational constant is zero, preserving the original constant-acceleration behavior.
-- Body handles are tagged with their owning world and reject cross-world use. They are process-local ownership tokens, not serialization identifiers.
+- Right-handed XYZ coordinates with +Y upward; metres, kilograms, seconds, newtons, and joules.
+- Positive finite dynamic masses and strictly positive finite sphere radii.
+- Sphere materials require restitution in [0, 1], nonnegative static and dynamic friction, and dynamic friction no greater than static friction.
+- Static plane normals are normalized on construction; the plane equation is dot(normal, position) = offset. The normal points into the free half-space.
+- Static AABBs are finite and ordered. Their entire volume is treated as solid.
+- Bodies without sphere colliders remain point masses and do not participate in contacts.
+- The existing pairwise-gravity API is preserved and disabled by default.
 
-### Pairwise gravity
+### Contact model
 
-For displacement \(\mathbf r_{ij}=\mathbf x_j-\mathbf x_i\), the acceleration of particle \(i\) due to particle \(j\) is
+The first terrestrial contact model is translational-only. It does not model angular velocity, rotational inertia, spin friction, rolling resistance, or torque.
 
-\[
-\mathbf a_{i\leftarrow j}
-=
-Gm_j
-\frac{\mathbf r_{ij}}
-{\left(\|\mathbf r_{ij}\|^2+\epsilon^2\right)^{3/2}},
-\]
+The deterministic broad phase uses Sweep-and-Prune on X, then checks Y and Z overlap. Sphere proxy bounds are expanded by radius and swept between current and candidate positions. Static planes are always candidates; static AABBs use their exact bounds. Candidate pairs are canonicalized by world-local insertion IDs. Static-static pairs are ignored.
 
-where \(G\) is the Newtonian gravitational constant and \(\epsilon\) is the Plummer softening length in metres. Setting \(\epsilon=0\) gives the unsoftened inverse-square law; coincident unsoftened particles are rejected transactionally. With positive softening, coincident particles have finite potential and zero pair force.
+The narrow phase generates one-point manifolds for sphere-sphere, sphere-plane, and sphere-AABB. Coincident sphere centers use a deterministic +X fallback normal. Sphere centers inside an AABB are projected outward through the nearest face using the fixed -X,+X,-Y,+Y,-Z,+Z tie-break order.
 
-The pair loop visits each unordered pair exactly once in stable insertion order and adds the two corresponding accelerations. The direct solver costs \(O(N^2)\) time and \(O(N)\) state/scratch memory. It is the reference implementation for correctness; Barnes-Hut or other hierarchical approximations are deferred until a measured workload justifies approximation error.
+Contact response uses eight deterministic projected sequential-impulse iterations. Normal restitution is disabled for approach speeds below 0.5 m/s. Tangential impulses are limited by combined Coulomb friction coefficients; dynamic friction never requests more impulse than is required to stop the current tangential slip. Impulse-induced velocity changes contribute a half-step position update, while penetration projection is split from velocity so it cannot create artificial rebound.
 
-### Time integration
+The positional solver uses a 1 mm contact slop and corrects 80% of penetration beyond that slop. These are numerical settings, not universal physical constants.
 
-Position-dependent gravity is advanced with velocity Verlet:
+### Scene ingestion contract
 
-\[
-\mathbf x_{n+1}
-=
-\mathbf x_n+\mathbf v_n h+\frac12\mathbf a_n h^2,
-\]
+The \`SceneSpec\` type is the dependency-free versioned boundary between a video-to-3D reconstruction service and the physics engine. Version 1 supports right-handed Y-up metres. It carries fixed timestep, uniform acceleration, optional pairwise-gravity settings, static environment geometry, dynamic body mass/initial kinematics/material/collider, and a configured contact-pair capacity.
 
-\[
-\mathbf v_{n+1}
-=
-\mathbf v_n+\frac12(\mathbf a_n+\mathbf a_{n+1})h.
-\]
+\`World::from_scene(&SceneSpec)\` validates the complete input and builds a temporary world. It returns a world only when every scene element passes validation. The schema deliberately excludes codecs, model runtimes, renderers, and network services; an upstream adapter converts their output into the plain Rust structures.
 
-Uniform acceleration and each accumulated one-step force are included in both acceleration evaluations and are therefore constant during that step. For constant acceleration this reduces to the exact ballistic update. For conservative pairwise gravity, velocity Verlet is second-order and symplectic; it generally bounds long-term energy error rather than conserving the discrete energy exactly.
+### Determinism, transactions, and memory
 
-There is no universal stable timestep for every possible mass and separation. Choose h small relative to the shortest dynamical timescale in the scene, and reduce it as close encounters become possible. Plummer softening reduces the singularity but does not remove the need for timestep convergence tests.
+- Broad-phase proxies, candidate pairs, and contacts are preallocated during setup and reused during stepping.
+- If the configured candidate/contact capacity is exceeded, the step fails with \`ContactCapacityExceeded\` without changing live body state, pending forces, elapsed time, or the step counter.
+- All candidate positions, velocities, contact impulses, and clock values are checked before commit.
+- Candidate pairs and contacts are processed in canonical insertion-derived order.
+- Repeated runs with identical inputs and the same executable produce identical trajectories. Cross-platform bitwise identity is not promised.
 
-### Transactions, determinism, and memory
+The SAP broad phase is a conservative candidate generator, not continuous collision detection. Swept proxy bounds prevent broad-phase omission for a pair whose shapes cross during a step, but the current narrow phase resolves endpoint manifolds only. Fast bodies can still tunnel through thin finite geometry; time-of-impact CCD and substepping are planned separately.
 
-World::step_fixed computes current accelerations, candidate positions, candidate accelerations, and candidate velocities in pre-sized scratch arrays. Every candidate and clock update is validated before any live state or pending force is changed. A failed step leaves particle state, elapsed time, the step counter, and accumulated forces unchanged.
+The contact solver is translational. The first version has no angular effective mass. Restitution and friction impulses are velocity-level; split positional correction does not directly alter velocity. As with other discrete-time solvers, total mechanical energy is not guaranteed to be monotonic in every externally driven or position-projected scene. Isolated collision tests verify dissipative or elastic impulse behavior within floating-point tolerance.
 
-Particles are processed serially. Pair traversal uses a fixed i < j order. The step path does not allocate after particles have been added. Repeated runs with the same inputs and executable are deterministic; bitwise-identical results across different CPUs, compiler versions, or floating-point environments are not promised.
+### Example: tabletop scene
 
-World::total_linear_momentum_kg_m_per_s reports total linear momentum. World::total_energy_joules reports kinetic energy plus the configured uniform-field and Plummer pair potentials. Energy excludes accumulated one-step forces, so use it between steps when no such forces are pending.
+~~~rust
+use physical_world_engine::{
+    DynamicBodySpec, Material, SceneSpec, SphereCollider,
+    StaticColliderSpec, Vec3, World,
+};
 
-### Minimal example
+let material = Material::new(0.1, 0.7, 0.45)?;
+let mut scene = SceneSpec::new(
+    1.0 / 240.0,
+    Vec3::new(0.0, -9.81, 0.0),
+);
+scene.static_colliders.push(StaticColliderSpec::Plane {
+    normal: Vec3::new(0.0, 1.0, 0.0),
+    offset_m: 0.0,
+    material,
+});
+scene.bodies.push(DynamicBodySpec {
+    mass_kg: 1.0,
+    position: Vec3::new(0.0, 2.0, 0.0),
+    velocity: Vec3::ZERO,
+    collider: Some(SphereCollider::new(0.25, material)?),
+});
 
-    use physical_world_engine::{Vec3, World};
-
-    fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let mut world = World::new(1.0 / 240.0, Vec3::ZERO)?;
-        world.set_pairwise_gravity(6.67430e-11, 0.01)?;
-
-        let first = world.add_particle(Vec3::new(-1.0, 0.0, 0.0), Vec3::ZERO, 5.0e10)?;
-        let second = world.add_particle(Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO, 5.0e10)?;
-
-        for _ in 0..240 {
-            world.step_fixed()?;
-        }
-
-        println!("first: {:?}", world.particle(first));
-        println!("second: {:?}", world.particle(second));
-        println!("energy: {} J", world.total_energy_joules()?);
-        Ok(())
-    }
+let mut world = World::from_scene(&scene)?;
+for _ in 0..240 {
+    world.step_fixed()?;
+}
+~~~
 
 ### Build and verification
 
-    cargo build --all-targets --all-features
-    cargo fmt --all -- --check
-    cargo clippy --all-targets --all-features -- -D warnings
-    cargo test --lib --tests --all-features
-    cargo bench --bench particle_step
-    cargo bench --bench pairwise_gravity
+~~~sh
+cargo fmt --all -- --check
+cargo build --all-targets --all-features
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --lib --tests --all-features
+cargo test --doc --all-features
+cargo bench --bench particle_step
+cargo bench --bench pairwise_gravity
+cargo bench --bench terrestrial_contacts
+~~~
 
-The particle-step benchmark builds 20,000 particles and advances 500 fixed steps with pairwise gravity disabled, reporting particle-steps per second. The pairwise benchmark measures the direct gravity solver on a smaller workload and reports pair evaluations per second. Benchmark throughput is informational, not a pass/fail threshold. GitHub Actions runs formatting, build, lint, tests, and both benchmark smoke tests on pushes and pull requests.
+The benchmarks are smoke/performance measurements, not pass/fail performance thresholds. No external crate dependencies are added to the core.
 
-## Explicitly not implemented yet
+### Current scope limits
 
-This increment does not implement rigid-body rotation, collision detection or response, contact constraints, joints, deformable bodies, fluids, spatial indexing, GPU execution, scene reconstruction, video ingestion, or rendering. These systems must be introduced behind separate interfaces with their own mathematical assumptions and tests.
+Not implemented: full time-of-impact CCD, arbitrary triangle meshes, convex hulls, rigid-body rotation, joints, articulated mechanisms, deformable materials, fluids, video decoding, neural reconstruction, or rendering.

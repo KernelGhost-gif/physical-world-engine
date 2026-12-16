@@ -1,6 +1,6 @@
 use core::fmt;
 
-/// Errors returned when constructing or advancing the simulation.
+/// Errors returned when constructing, validating, or advancing a simulation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SimulationError {
     /// The configured fixed timestep was not finite and strictly positive.
@@ -23,10 +23,11 @@ pub enum SimulationError {
     NonFiniteForce,
     /// The requested body identifier does not refer to a particle in this world.
     InvalidBodyId,
+    /// A static collider identifier does not refer to a collider in this world.
+    InvalidStaticColliderId,
     /// Accumulating a force would produce a non-finite result.
     ForceOverflow,
-    /// Integrating a particle or evaluating a physical diagnostic would produce a
-    /// non-finite acceleration, state, or energy.
+    /// A physical calculation or candidate state would become non-finite.
     StateOverflow,
     /// Advancing simulation time would produce a non-finite result.
     TimeOverflow,
@@ -34,8 +35,30 @@ pub enum SimulationError {
     StepCounterOverflow,
     /// The process has exhausted identifiers for newly created worlds.
     WorldIdOverflow,
-    /// A vector could not reserve the storage required to add a particle.
+    /// A vector could not reserve the storage required during setup.
     AllocationFailed,
+    /// A sphere collider radius was not finite and strictly positive.
+    InvalidColliderRadius,
+    /// A coefficient of restitution was not finite or outside [0, 1].
+    InvalidRestitution,
+    /// Static friction was negative or non-finite.
+    InvalidStaticFriction,
+    /// Dynamic friction was negative, non-finite, or greater than static friction.
+    InvalidDynamicFriction,
+    /// A plane normal was zero or non-finite.
+    InvalidPlaneNormal,
+    /// A plane offset or its normalized value was non-finite.
+    InvalidPlaneOffset,
+    /// An AABB contained non-finite or inverted bounds.
+    InvalidAabbBounds,
+    /// A scene schema version is not supported.
+    UnsupportedSceneVersion,
+    /// A scene uses a coordinate convention not supported by the engine.
+    UnsupportedCoordinateConvention,
+    /// The configured contact-pair capacity is zero or insufficient.
+    InvalidContactCapacity,
+    /// The broad-phase candidate count exceeded preallocated capacity.
+    ContactCapacityExceeded,
 }
 
 impl fmt::Display for SimulationError {
@@ -55,12 +78,30 @@ impl fmt::Display for SimulationError {
             Self::NonFiniteVelocity => "particle velocity must contain only finite values",
             Self::NonFiniteForce => "applied force must contain only finite values",
             Self::InvalidBodyId => "body identifier does not exist in this world",
+            Self::InvalidStaticColliderId => "static collider identifier does not exist in this world",
             Self::ForceOverflow => "accumulated force would become non-finite",
             Self::StateOverflow => "simulation calculation would produce a non-finite result",
             Self::TimeOverflow => "simulation time would become non-finite",
             Self::StepCounterOverflow => "simulation step counter overflowed",
             Self::WorldIdOverflow => "world identifier space is exhausted",
-            Self::AllocationFailed => "unable to reserve storage for a new particle",
+            Self::AllocationFailed => "unable to reserve simulation storage during setup",
+            Self::InvalidColliderRadius => "sphere collider radius must be finite and greater than zero",
+            Self::InvalidRestitution => "restitution must be finite and in the range [0, 1]",
+            Self::InvalidStaticFriction => "static friction must be finite and nonnegative",
+            Self::InvalidDynamicFriction => {
+                "dynamic friction must be finite, nonnegative, and no greater than static friction"
+            }
+            Self::InvalidPlaneNormal => "static plane normal must be finite and non-zero",
+            Self::InvalidPlaneOffset => "static plane offset must be finite",
+            Self::InvalidAabbBounds => "static AABB bounds must be finite and ordered",
+            Self::UnsupportedSceneVersion => "scene schema version is not supported",
+            Self::UnsupportedCoordinateConvention => {
+                "scene coordinate convention is not supported"
+            }
+            Self::InvalidContactCapacity => "contact-pair capacity must be greater than zero",
+            Self::ContactCapacityExceeded => {
+                "broad-phase candidate count exceeded preallocated contact capacity"
+            }
         };
 
         formatter.write_str(message)
