@@ -807,8 +807,7 @@ fn fast_sphere_does_not_tunnel_through_a_thin_static_aabb() {
     let mut world = World::new(0.02, Vec3::ZERO).unwrap();
     world
         .add_static_aabb(
-            StaticAabb::new(Vec3::new(-0.01, -1.0, -1.0), Vec3::new(0.01, 1.0, 1.0), mat)
-            .unwrap(),
+            StaticAabb::new(Vec3::new(-0.01, -1.0, -1.0), Vec3::new(0.01, 1.0, 1.0), mat).unwrap(),
         )
         .unwrap();
     let body = world
