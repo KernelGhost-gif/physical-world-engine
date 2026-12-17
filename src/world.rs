@@ -711,10 +711,7 @@ impl World {
         Ok(Some(limit))
     }
 
-    fn safe_collision_timestep(
-        &mut self,
-        remaining_seconds: f64,
-    ) -> Result<f64, SimulationError> {
+    fn safe_collision_timestep(&mut self, remaining_seconds: f64) -> Result<f64, SimulationError> {
         let Some(maximum_displacement) = self.collision_displacement_limit()? else {
             return Ok(remaining_seconds);
         };
@@ -840,8 +837,7 @@ impl World {
                 self.current_accelerations[index],
                 self.next_accelerations[index],
             );
-            let next_velocity =
-                particle.state.velocity + average_acceleration * substep_seconds;
+            let next_velocity = particle.state.velocity + average_acceleration * substep_seconds;
             if !average_acceleration.is_finite() || !next_velocity.is_finite() {
                 return Err(SimulationError::StateOverflow);
             }
@@ -902,11 +898,7 @@ impl World {
             &mut self.contacts,
             self.contact_pair_capacity,
         )?;
-        solve_contacts(
-            &mut self.contacts,
-            &mut self.next_states,
-            substep_seconds,
-        )
+        solve_contacts(&mut self.contacts, &mut self.next_states, substep_seconds)
     }
 
     fn calculate_accelerations(
