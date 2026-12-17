@@ -774,3 +774,121 @@ fn contact_capacity_overflow_is_transactional_and_recoverable() {
     world.step_fixed().unwrap();
     assert_eq!(world.step_index(), 1);
 }
+
+
+#[test]
+fn fast_sphere_does_not_tunnel_through_a_static_plane() {
+    let mat = material(0.0, 0.0, 0.0);
+    let (mut world, body) = add_plane_world(
+        0.1,
+        Vec3::ZERO,
+        mat,
+        mat,
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(0.0, -100.0, 0.0),
+        0.1,
+    );
+
+    world.step_fixed().unwrap();
+
+    let state = world.particle(body).unwrap();
+    assert!(
+        state.position.y >= 0.1 - 1.0e-3,
+        "sphere crossed the plane: y={}",
+        state.position.y
+    );
+    assert!(state.velocity.y.abs() < 1.0e-9);
+    assert_eq!(world.step_index(), 1);
+    assert!((world.elapsed_seconds() - 0.1).abs() < 1.0e-12);
+}
+
+#[test]
+fn fast_sphere_does_not_tunnel_through_a_thin_static_aabb() {
+    let mat = material(0.0, 0.0, 0.0);
+    let mut world = World::new(0.02, Vec3::ZERO).unwrap();
+    world
+        .add_static_aabb(
+            StaticAabb::new(
+                Vec3::new(-0.01, -1.0, -1.0),
+                Vec3::new(0.01, 1.0, 1.0),
+                mat,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let body = world
+        .add_particle(
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(100.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap();
+    world
+        .add_sphere_collider(body, SphereCollider::new(0.1, mat).unwrap())
+        .unwrap();
+
+    world.step_fixed().unwrap();
+
+    let state = world.particle(body).unwrap();
+    assert!(state.position.x < -0.05, "sphere crossed the AABB: x={}", state.position.x);
+    assert!(state.velocity.x.abs() < 1.0e-9);
+}
+
+#[test]
+fn fast_sphere_pair_collides_without_crossing_each_other() {
+    let mat = material(1.0, 0.0, 0.0);
+    let mut world = World::new(0.02, Vec3::ZERO).unwrap();
+    let a = world
+        .add_particle(
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(100.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap();
+    let b = world
+        .add_particle(
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(-100.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap();
+    world
+        .add_sphere_collider(a, SphereCollider::new(0.1, mat).unwrap())
+        .unwrap();
+    world
+        .add_sphere_collider(b, SphereCollider::new(0.1, mat).unwrap())
+        .unwrap();
+
+    world.step_fixed().unwrap();
+
+    let state_a = world.particle(a).unwrap();
+    let state_b = world.particle(b).unwrap();
+    assert!((state_a.velocity.x + 100.0).abs() < 1.0e-8);
+    assert!((state_b.velocity.x - 100.0).abs() < 1.0e-8);
+    assert!(state_a.position.x < state_b.position.x);
+}
+
+#[test]
+fn collision_substep_limit_failure_rolls_back_the_complete_fixed_step() {
+    let mat = material(0.0, 0.0, 0.0);
+    let mut world = World::new(0.1, Vec3::ZERO).unwrap();
+    let body = world
+        .add_particle(
+            Vec3::ZERO,
+            Vec3::new(1_000_000.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap();
+    world
+        .add_sphere_collider(body, SphereCollider::new(0.01, mat).unwrap())
+        .unwrap();
+    let before = world.particle(body).unwrap();
+
+    assert_eq!(
+        world.step_fixed(),
+        Err(SimulationError::CollisionSubstepLimitExceeded)
+    );
+    assert_eq!(world.particle(body).unwrap(), before);
+    assert_eq!(world.step_index(), 0);
+    assert_eq!(world.elapsed_seconds(), 0.0);
+}

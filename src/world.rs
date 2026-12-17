@@ -13,6 +13,11 @@ use crate::{
 /// Default fixed capacity for broad-phase candidate pairs and contact constraints.
 pub const DEFAULT_CONTACT_PAIR_CAPACITY: usize = 4_096;
 
+/// Maximum accepted internal collision substeps in one public fixed step.
+pub const MAX_COLLISION_SUBSTEPS: usize = 256;
+
+const MAX_COLLISION_SUBSTEP_RETRIES: usize = 16;
+
 static NEXT_WORLD_ID: AtomicU64 = AtomicU64::new(1);
 
 fn allocate_world_id() -> Result<u64, SimulationError> {
@@ -48,6 +53,7 @@ pub struct World {
     gravitational_constant_m3_per_kg_s2: f64,
     softening_length_m: f64,
     particles: Vec<Particle>,
+    working_particles: Vec<Particle>,
     next_states: Vec<NextState>,
     current_accelerations: Vec<Vec3>,
     next_accelerations: Vec<Vec3>,
@@ -87,6 +93,7 @@ impl World {
             gravitational_constant_m3_per_kg_s2: 0.0,
             softening_length_m: 0.0,
             particles: Vec::new(),
+            working_particles: Vec::new(),
             next_states: Vec::new(),
             current_accelerations: Vec::new(),
             next_accelerations: Vec::new(),
@@ -167,6 +174,9 @@ impl World {
         self.particles
             .try_reserve(1)
             .map_err(|_| SimulationError::AllocationFailed)?;
+        self.working_particles
+            .try_reserve(1)
+            .map_err(|_| SimulationError::AllocationFailed)?;
         self.next_states
             .try_reserve(1)
             .map_err(|_| SimulationError::AllocationFailed)?;
@@ -186,7 +196,9 @@ impl World {
             velocity,
             mass_kg,
         };
-        self.particles.push(Particle::new(state));
+        let particle = Particle::new(state);
+        self.particles.push(particle);
+        self.working_particles.push(particle);
         self.next_states.push(NextState::default());
         self.current_accelerations.push(Vec3::ZERO);
         self.next_accelerations.push(Vec3::ZERO);
@@ -588,19 +600,17 @@ impl World {
         self.step_fixed()
     }
 
-    /// Advances every particle by exactly one fixed timestep using velocity Verlet.
+    /// Advances the world by one configured fixed timestep.
     ///
-    /// Acceleration is evaluated at the current positions, candidate positions
-    /// are advanced with x' = x + v*h + 0.5*a*h^2, and acceleration is
-    /// reevaluated at those candidate positions before applying
-    /// v' = v + 0.5*(a + a')*h. Uniform acceleration and each accumulated
-    /// one-step force are held constant over this step.
+    /// Collidable scenes are adaptively subdivided so the estimated path length
+    /// of each sphere stays within half the smallest sphere radius. The bound is
+    /// recomputed after every accepted substep, including after contact impulses.
+    /// If the required work exceeds MAX_COLLISION_SUBSTEPS, the complete outer
+    /// step fails without changing live state or consuming pending forces.
     ///
-    /// All candidate positions, velocities, accelerations, and clock values are
-    /// validated before any live particle is modified. Scratch arrays are sized
-    /// by add_particle, so this method performs no heap allocations after setup.
-    /// Pairwise gravity uses fixed i < j traversal and therefore a stable
-    /// floating-point accumulation order for a given particle insertion order.
+    /// Candidate integration and contact work runs against a preallocated
+    /// working copy. The live world is updated only after the entire configured
+    /// timestep has completed successfully.
     pub fn step_fixed(&mut self) -> Result<(), SimulationError> {
         let next_step_index = self
             .step_index
@@ -611,81 +621,18 @@ impl World {
             return Err(SimulationError::TimeOverflow);
         }
 
-        Self::calculate_accelerations(
-            self.gravity_meters_per_second_squared,
-            self.gravitational_constant_m3_per_kg_s2,
-            self.softening_length_m,
-            &self.particles,
-            &self.next_states,
-            false,
-            &mut self.current_accelerations,
-        )?;
-
-        let half_dt = 0.5 * self.fixed_dt_seconds;
-
-        // First half of velocity Verlet: produce candidate positions only.
-        for index in 0..self.particles.len() {
-            let particle = self.particles[index];
-            let acceleration = self.current_accelerations[index];
-            let acceleration_displacement = if self.fixed_dt_seconds <= 1.0 {
-                acceleration * self.fixed_dt_seconds * half_dt
-            } else {
-                acceleration * half_dt * self.fixed_dt_seconds
-            };
-            let next_position = particle.state.position
-                + particle.state.velocity * self.fixed_dt_seconds
-                + acceleration_displacement;
-
-            if !acceleration_displacement.is_finite() || !next_position.is_finite() {
-                return Err(SimulationError::StateOverflow);
-            }
-
-            self.next_states[index].position = next_position;
-        }
-
-        // Evaluate the force field at candidate positions. The per-step applied
-        // forces remain unchanged until the complete step is committed.
-        Self::calculate_accelerations(
-            self.gravity_meters_per_second_squared,
-            self.gravitational_constant_m3_per_kg_s2,
-            self.softening_length_m,
-            &self.particles,
-            &self.next_states,
-            true,
-            &mut self.next_accelerations,
-        )?;
-
-        // Second half of velocity Verlet: complete candidate velocities.
-        for index in 0..self.particles.len() {
-            let particle = self.particles[index];
-            let average_acceleration = Self::average_vectors(
-                self.current_accelerations[index],
-                self.next_accelerations[index],
-            );
-            let next_velocity =
-                particle.state.velocity + average_acceleration * self.fixed_dt_seconds;
-
-            if !average_acceleration.is_finite() || !next_velocity.is_finite() {
-                return Err(SimulationError::StateOverflow);
-            }
-
-            self.next_states[index].velocity = next_velocity;
-        }
-
-        // Contacts operate only on candidate states. On an error, reusable
-        // broad- and narrow-phase buffers are cleared so a retry starts clean.
-        if let Err(error) = self.process_contacts() {
+        self.working_particles.copy_from_slice(&self.particles);
+        if let Err(error) = self.advance_fixed_interval(self.fixed_dt_seconds) {
             self.proxies.clear();
             self.candidate_pairs.clear();
             self.contacts.clear();
             return Err(error);
         }
 
-        // Commit only after every candidate has passed validation. No operation
+        // Commit only after every internal substep has succeeded. No operation
         // in this loop allocates or can fail.
-        for (particle, next_state) in self.particles.iter_mut().zip(self.next_states.iter()) {
-            particle.state.position = next_state.position;
-            particle.state.velocity = next_state.velocity;
+        for (particle, working) in self.particles.iter_mut().zip(self.working_particles.iter()) {
+            particle.state = working.state;
             particle.accumulated_force = Vec3::ZERO;
         }
 
@@ -694,9 +641,238 @@ impl World {
         Ok(())
     }
 
-    fn process_contacts(&mut self) -> Result<(), SimulationError> {
+    fn advance_fixed_interval(&mut self, duration_seconds: f64) -> Result<(), SimulationError> {
+        let mut remaining_seconds = duration_seconds;
+        let mut accepted_substeps = 0usize;
+
+        while remaining_seconds > 0.0 {
+            if accepted_substeps >= MAX_COLLISION_SUBSTEPS {
+                return Err(SimulationError::CollisionSubstepLimitExceeded);
+            }
+
+            let mut substep_seconds = self.safe_collision_timestep(remaining_seconds)?;
+            if substep_seconds > remaining_seconds {
+                substep_seconds = remaining_seconds;
+            }
+            if !substep_seconds.is_finite() || substep_seconds <= 0.0 {
+                return Err(SimulationError::CollisionSubstepLimitExceeded);
+            }
+
+            let mut retries = 0usize;
+            loop {
+                match self.integrate_substep(substep_seconds) {
+                    Ok(true) => break,
+                    Ok(false) => {
+                        retries += 1;
+                        if retries > MAX_COLLISION_SUBSTEP_RETRIES {
+                            return Err(SimulationError::CollisionSubstepLimitExceeded);
+                        }
+                        let smaller = substep_seconds * 0.5;
+                        if smaller <= 0.0 || smaller == substep_seconds {
+                            return Err(SimulationError::CollisionSubstepLimitExceeded);
+                        }
+                        substep_seconds = smaller;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+
+            if substep_seconds >= remaining_seconds {
+                remaining_seconds = 0.0;
+            } else {
+                let next_remaining = remaining_seconds - substep_seconds;
+                if !next_remaining.is_finite() || next_remaining >= remaining_seconds {
+                    return Err(SimulationError::CollisionSubstepLimitExceeded);
+                }
+                remaining_seconds = next_remaining;
+            }
+            accepted_substeps += 1;
+        }
+
+        Ok(())
+    }
+
+    fn collision_displacement_limit(&self) -> Result<Option<f64>, SimulationError> {
+        let mut smallest_radius = f64::INFINITY;
+        for particle in &self.working_particles {
+            if let Some(collider) = particle.sphere_collider {
+                smallest_radius = smallest_radius.min(collider.radius_m);
+            }
+        }
+
+        if smallest_radius.is_infinite() {
+            return Ok(None);
+        }
+
+        let limit = 0.5 * smallest_radius;
+        if !limit.is_finite() || limit <= 0.0 {
+            return Err(SimulationError::CollisionSubstepLimitExceeded);
+        }
+        Ok(Some(limit))
+    }
+
+    fn safe_collision_timestep(
+        &mut self,
+        remaining_seconds: f64,
+    ) -> Result<f64, SimulationError> {
+        let Some(maximum_displacement) = self.collision_displacement_limit()? else {
+            return Ok(remaining_seconds);
+        };
+
+        Self::calculate_accelerations(
+            self.gravity_meters_per_second_squared,
+            self.gravitational_constant_m3_per_kg_s2,
+            self.softening_length_m,
+            &self.working_particles,
+            &self.next_states,
+            false,
+            &mut self.current_accelerations,
+        )?;
+
+        let mut maximum_speed = 0.0_f64;
+        let mut maximum_acceleration = 0.0_f64;
+        for (index, particle) in self.working_particles.iter().enumerate() {
+            if particle.sphere_collider.is_none() {
+                continue;
+            }
+            let speed = particle.state.velocity.length();
+            let acceleration = self.current_accelerations[index].length();
+            if !speed.is_finite() || !acceleration.is_finite() {
+                return Err(SimulationError::StateOverflow);
+            }
+            maximum_speed = maximum_speed.max(speed);
+            maximum_acceleration = maximum_acceleration.max(acceleration);
+        }
+
+        if maximum_speed == 0.0 && maximum_acceleration == 0.0 {
+            return Ok(remaining_seconds);
+        }
+
+        let safe_seconds = if maximum_acceleration == 0.0 {
+            maximum_displacement / maximum_speed
+        } else {
+            // Stable positive solution of v*t + 0.5*a*t^2 = distance.
+            let acceleration_term = (2.0 * maximum_acceleration * maximum_displacement).sqrt();
+            let root = maximum_speed.hypot(acceleration_term);
+            (2.0 * maximum_displacement) / (maximum_speed + root)
+        };
+
+        if !safe_seconds.is_finite() || safe_seconds <= 0.0 {
+            return Err(SimulationError::CollisionSubstepLimitExceeded);
+        }
+        Ok(safe_seconds.min(remaining_seconds))
+    }
+
+    fn candidate_path_within_limit(
+        &self,
+        substep_seconds: f64,
+        maximum_displacement: f64,
+    ) -> Result<bool, SimulationError> {
+        for (index, particle) in self.working_particles.iter().enumerate() {
+            if particle.sphere_collider.is_none() {
+                continue;
+            }
+            let start_speed = particle.state.velocity.length();
+            let next_speed = self
+                .next_states
+                .get(index)
+                .ok_or(SimulationError::StateOverflow)?
+                .velocity
+                .length();
+            let path_bound = start_speed.max(next_speed) * substep_seconds;
+            if !start_speed.is_finite() || !next_speed.is_finite() || !path_bound.is_finite() {
+                return Err(SimulationError::StateOverflow);
+            }
+            if path_bound > maximum_displacement {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn integrate_substep(&mut self, substep_seconds: f64) -> Result<bool, SimulationError> {
+        Self::calculate_accelerations(
+            self.gravity_meters_per_second_squared,
+            self.gravitational_constant_m3_per_kg_s2,
+            self.softening_length_m,
+            &self.working_particles,
+            &self.next_states,
+            false,
+            &mut self.current_accelerations,
+        )?;
+
+        let half_dt = 0.5 * substep_seconds;
+
+        // First half of velocity Verlet: produce candidate positions only.
+        for index in 0..self.working_particles.len() {
+            let particle = self.working_particles[index];
+            let acceleration = self.current_accelerations[index];
+            let acceleration_displacement = if substep_seconds <= 1.0 {
+                acceleration * substep_seconds * half_dt
+            } else {
+                acceleration * half_dt * substep_seconds
+            };
+            let next_position = particle.state.position
+                + particle.state.velocity * substep_seconds
+                + acceleration_displacement;
+
+            if !acceleration_displacement.is_finite() || !next_position.is_finite() {
+                return Err(SimulationError::StateOverflow);
+            }
+            self.next_states[index].position = next_position;
+        }
+
+        // Reevaluate acceleration at candidate positions before completing
+        // velocity Verlet. The pending one-step forces remain unchanged.
+        Self::calculate_accelerations(
+            self.gravity_meters_per_second_squared,
+            self.gravitational_constant_m3_per_kg_s2,
+            self.softening_length_m,
+            &self.working_particles,
+            &self.next_states,
+            true,
+            &mut self.next_accelerations,
+        )?;
+
+        for index in 0..self.working_particles.len() {
+            let particle = self.working_particles[index];
+            let average_acceleration = Self::average_vectors(
+                self.current_accelerations[index],
+                self.next_accelerations[index],
+            );
+            let next_velocity =
+                particle.state.velocity + average_acceleration * substep_seconds;
+            if !average_acceleration.is_finite() || !next_velocity.is_finite() {
+                return Err(SimulationError::StateOverflow);
+            }
+            self.next_states[index].velocity = next_velocity;
+        }
+
+        if let Some(maximum_displacement) = self.collision_displacement_limit()? {
+            if !self.candidate_path_within_limit(substep_seconds, maximum_displacement)? {
+                return Ok(false);
+            }
+        }
+
+        self.process_contacts(substep_seconds)?;
+
+        // Update the private working copy. The public world remains untouched
+        // until every substep in the outer fixed interval has succeeded.
+        for (particle, next_state) in self
+            .working_particles
+            .iter_mut()
+            .zip(self.next_states.iter())
+        {
+            particle.state.position = next_state.position;
+            particle.state.velocity = next_state.velocity;
+        }
+
+        Ok(true)
+    }
+
+    fn process_contacts(&mut self, substep_seconds: f64) -> Result<(), SimulationError> {
         let has_sphere_colliders = self
-            .particles
+            .working_particles
             .iter()
             .any(|particle| particle.sphere_collider.is_some());
         if !has_sphere_colliders {
@@ -711,7 +887,7 @@ impl World {
                 swept: true,
                 pair_capacity: self.contact_pair_capacity,
             },
-            &self.particles,
+            &self.working_particles,
             &self.static_colliders,
             &self.next_states,
             &mut self.proxies,
@@ -719,7 +895,7 @@ impl World {
         )?;
         build_contacts(
             self.world_id,
-            &self.particles,
+            &self.working_particles,
             &self.static_colliders,
             &self.next_states,
             &self.candidate_pairs,
@@ -729,7 +905,7 @@ impl World {
         solve_contacts(
             &mut self.contacts,
             &mut self.next_states,
-            self.fixed_dt_seconds,
+            substep_seconds,
         )
     }
 

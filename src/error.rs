@@ -59,6 +59,8 @@ pub enum SimulationError {
     InvalidContactCapacity,
     /// The broad-phase candidate count exceeded preallocated capacity.
     ContactCapacityExceeded,
+    /// Adaptive collision substepping exceeded its deterministic work limit.
+    CollisionSubstepLimitExceeded,
 }
 
 impl fmt::Display for SimulationError {
@@ -103,6 +105,9 @@ impl fmt::Display for SimulationError {
             Self::InvalidContactCapacity => "contact-pair capacity must be greater than zero",
             Self::ContactCapacityExceeded => {
                 "broad-phase candidate count exceeded preallocated contact capacity"
+            }
+            Self::CollisionSubstepLimitExceeded => {
+                "collision-safe substepping exceeded the configured work limit"
             }
         };
 
