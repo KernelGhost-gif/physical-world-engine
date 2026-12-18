@@ -19,3 +19,7 @@ harness = false
 [[bench]]
 name = "pairwise_gravity"
 harness = false
+
+[[bench]]
+name = "terrestrial_contacts"
+harness = false

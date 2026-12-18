@@ -1,11 +1,11 @@
-use crate::Vec3;
+use crate::{SphereCollider, Vec3};
 
 /// Stable identifier for a particle within the world that created it.
 ///
 /// Particles are append-only in this increment, so an identifier remains valid
 /// for the lifetime of its world. The world tag prevents accidentally using a
 /// handle from a different world that happens to contain the same particle slot.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BodyId {
     pub(crate) world_id: u64,
     pub(crate) index: usize,
@@ -26,6 +26,7 @@ pub struct ParticleState {
 pub(crate) struct Particle {
     pub(crate) state: ParticleState,
     pub(crate) accumulated_force: Vec3,
+    pub(crate) sphere_collider: Option<SphereCollider>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -39,6 +40,7 @@ impl Particle {
         Self {
             state,
             accumulated_force: Vec3::ZERO,
+            sphere_collider: None,
         }
     }
 }

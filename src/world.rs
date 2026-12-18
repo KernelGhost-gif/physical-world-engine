@@ -1,10 +1,17 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
+    broadphase::{generate_candidates, BroadPhaseConfig, CandidatePair, Proxy},
+    collider::{SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane},
+    contact::{build_contacts, solve_contacts, ContactConstraint, ContactManifold},
     error::SimulationError,
     particle::{NextState, Particle},
+    scene::{CoordinateConvention, SceneSpec, StaticColliderSpec, SCENE_SCHEMA_VERSION},
     BodyId, ParticleState, Vec3,
 };
+
+/// Default fixed capacity for broad-phase candidate pairs and contact constraints.
+pub const DEFAULT_CONTACT_PAIR_CAPACITY: usize = 4_096;
 
 static NEXT_WORLD_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -44,6 +51,11 @@ pub struct World {
     next_states: Vec<NextState>,
     current_accelerations: Vec<Vec3>,
     next_accelerations: Vec<Vec3>,
+    static_colliders: Vec<StaticCollider>,
+    proxies: Vec<Proxy>,
+    candidate_pairs: Vec<CandidatePair>,
+    contacts: Vec<ContactConstraint>,
+    contact_pair_capacity: usize,
     step_index: u64,
     elapsed_seconds: f64,
 }
@@ -78,6 +90,11 @@ impl World {
             next_states: Vec::new(),
             current_accelerations: Vec::new(),
             next_accelerations: Vec::new(),
+            static_colliders: Vec::new(),
+            proxies: Vec::new(),
+            candidate_pairs: Vec::new(),
+            contacts: Vec::new(),
+            contact_pair_capacity: 0,
             step_index: 0,
             elapsed_seconds: 0.0,
         })
@@ -249,6 +266,234 @@ impl World {
         self.elapsed_seconds
     }
 
+    /// Reserves the maximum number of broad-phase candidates and contact
+    /// constraints that may be stored during one step.
+    ///
+    /// This is a setup-time operation. The simulation step never grows these
+    /// buffers; if the actual candidate count exceeds this capacity, the step
+    /// fails transactionally with ContactCapacityExceeded.
+    pub fn reserve_contact_pair_capacity(
+        &mut self,
+        capacity: usize,
+    ) -> Result<(), SimulationError> {
+        if capacity == 0 {
+            return Err(SimulationError::InvalidContactCapacity);
+        }
+        let target = capacity.max(self.contact_pair_capacity);
+
+        self.candidate_pairs.clear();
+        self.contacts.clear();
+
+        self.candidate_pairs
+            .try_reserve(target)
+            .map_err(|_| SimulationError::AllocationFailed)?;
+        self.contacts
+            .try_reserve(target)
+            .map_err(|_| SimulationError::AllocationFailed)?;
+
+        self.contact_pair_capacity = target;
+        Ok(())
+    }
+
+    /// Returns the configured maximum candidate-pair/contact capacity.
+    #[must_use]
+    pub const fn contact_pair_capacity(&self) -> usize {
+        self.contact_pair_capacity
+    }
+
+    fn ensure_proxy_capacity(&mut self, required: usize) -> Result<(), SimulationError> {
+        if required > self.proxies.capacity() {
+            let additional = required.saturating_sub(self.proxies.len());
+            self.proxies
+                .try_reserve(additional)
+                .map_err(|_| SimulationError::AllocationFailed)?;
+        }
+        Ok(())
+    }
+
+    fn ensure_contact_capacity_initialized(&mut self) -> Result<(), SimulationError> {
+        if self.contact_pair_capacity == 0 {
+            self.reserve_contact_pair_capacity(DEFAULT_CONTACT_PAIR_CAPACITY)?;
+        }
+        Ok(())
+    }
+
+    /// Attaches or replaces a validated dynamic sphere collider on a body.
+    ///
+    /// Bodies without a sphere collider remain point masses and are not
+    /// modified by contact generation or resolution.
+    pub fn add_sphere_collider(
+        &mut self,
+        body: BodyId,
+        collider: SphereCollider,
+    ) -> Result<(), SimulationError> {
+        collider.validate()?;
+        if body.world_id != self.world_id {
+            return Err(SimulationError::InvalidBodyId);
+        }
+
+        let was_collidable = self
+            .particles
+            .get(body.index)
+            .ok_or(SimulationError::InvalidBodyId)?
+            .sphere_collider
+            .is_some();
+
+        self.ensure_contact_capacity_initialized()?;
+        let dynamic_count = self
+            .particles
+            .iter()
+            .filter(|particle| particle.sphere_collider.is_some())
+            .count();
+        let required_dynamic = if was_collidable {
+            dynamic_count
+        } else {
+            dynamic_count + 1
+        };
+        let required_proxies = required_dynamic + self.static_colliders.len();
+        self.ensure_proxy_capacity(required_proxies)?;
+
+        self.particles
+            .get_mut(body.index)
+            .ok_or(SimulationError::InvalidBodyId)?
+            .sphere_collider = Some(collider);
+        Ok(())
+    }
+
+    /// Adds an immovable infinite plane and returns its world-local identifier.
+    pub fn add_static_plane(
+        &mut self,
+        plane: StaticPlane,
+    ) -> Result<StaticColliderId, SimulationError> {
+        plane.validate()?;
+        self.add_static_collider(StaticCollider::Plane(plane))
+    }
+
+    /// Adds an immovable axis-aligned box and returns its world-local identifier.
+    pub fn add_static_aabb(
+        &mut self,
+        aabb: StaticAabb,
+    ) -> Result<StaticColliderId, SimulationError> {
+        aabb.validate()?;
+        self.add_static_collider(StaticCollider::Aabb(aabb))
+    }
+
+    fn add_static_collider(
+        &mut self,
+        collider: StaticCollider,
+    ) -> Result<StaticColliderId, SimulationError> {
+        collider.validate()?;
+        self.ensure_contact_capacity_initialized()?;
+        self.static_colliders
+            .try_reserve(1)
+            .map_err(|_| SimulationError::AllocationFailed)?;
+
+        let dynamic_count = self
+            .particles
+            .iter()
+            .filter(|particle| particle.sphere_collider.is_some())
+            .count();
+        let required_proxies = dynamic_count + self.static_colliders.len() + 1;
+        self.ensure_proxy_capacity(required_proxies)?;
+
+        let id = StaticColliderId {
+            world_id: self.world_id,
+            index: self.static_colliders.len(),
+        };
+        self.static_colliders.push(collider);
+        Ok(id)
+    }
+
+    /// Returns a static collider by its world-local identifier.
+    #[must_use]
+    pub fn static_collider(&self, id: StaticColliderId) -> Option<StaticCollider> {
+        if id.world_id != self.world_id {
+            return None;
+        }
+        self.static_colliders.get(id.index).copied()
+    }
+
+    /// Rebuilds and returns the current-position broad-phase candidates.
+    ///
+    /// This diagnostic/setup interface does not advance simulation state. The
+    /// returned slice is canonical and remains valid until the next mutable
+    /// operation on this World.
+    pub fn broad_phase_candidates(&mut self) -> Result<&[CandidatePair], SimulationError> {
+        generate_candidates(
+            BroadPhaseConfig {
+                world_id: self.world_id,
+                swept: false,
+                pair_capacity: self.contact_pair_capacity,
+            },
+            &self.particles,
+            &self.static_colliders,
+            &self.next_states,
+            &mut self.proxies,
+            &mut self.candidate_pairs,
+        )?;
+        Ok(&self.candidate_pairs)
+    }
+
+    /// Iterates over manifolds from the most recent completed contact pass.
+    /// An unsuccessful pass clears this view.
+    pub fn contact_manifolds(&self) -> impl Iterator<Item = &ContactManifold> {
+        self.contacts.iter().map(|contact| &contact.manifold)
+    }
+
+    /// Constructs a complete world from the versioned video-reconstruction
+    /// handoff. All validation occurs on a temporary world; an error returns no
+    /// partially initialized world.
+    pub fn from_scene(scene: &SceneSpec) -> Result<Self, SimulationError> {
+        if scene.schema_version != SCENE_SCHEMA_VERSION {
+            return Err(SimulationError::UnsupportedSceneVersion);
+        }
+        if scene.coordinate_convention != CoordinateConvention::RightHandedYUpMetres {
+            return Err(SimulationError::UnsupportedCoordinateConvention);
+        }
+        if scene.contact_pair_capacity == 0 {
+            return Err(SimulationError::InvalidContactCapacity);
+        }
+
+        let mut world = Self::new(
+            scene.fixed_dt_seconds,
+            scene.gravity_meters_per_second_squared,
+        )?;
+        world.reserve_contact_pair_capacity(scene.contact_pair_capacity)?;
+
+        if let Some(pairwise) = scene.pairwise_gravity {
+            world.set_pairwise_gravity(
+                pairwise.gravitational_constant_m3_per_kg_s2,
+                pairwise.softening_length_m,
+            )?;
+        }
+
+        for collider in scene.static_colliders.iter().copied() {
+            match collider {
+                StaticColliderSpec::Plane {
+                    normal,
+                    offset_m,
+                    material,
+                } => {
+                    let plane = StaticPlane::new(normal, offset_m, material)?;
+                    world.add_static_plane(plane)?;
+                }
+                StaticColliderSpec::Aabb { min, max, material } => {
+                    let aabb = StaticAabb::new(min, max, material)?;
+                    world.add_static_aabb(aabb)?;
+                }
+            }
+        }
+
+        for body in scene.bodies.iter().copied() {
+            let id = world.add_particle(body.position, body.velocity, body.mass_kg)?;
+            if let Some(collider) = body.collider {
+                world.add_sphere_collider(id, collider)?;
+            }
+        }
+
+        Ok(world)
+    }
+
     /// Returns the total linear momentum in kilogram metres per second.
     pub fn total_linear_momentum_kg_m_per_s(&self) -> Result<Vec3, SimulationError> {
         let mut momentum = Vec3::ZERO;
@@ -335,6 +580,14 @@ impl World {
         Ok(total_energy)
     }
 
+    /// Advances the world by one configured fixed timestep.
+    ///
+    /// This is an alias for step_fixed and preserves the fixed-step clock
+    /// contract. A timestep cannot be changed through this method.
+    pub fn step(&mut self) -> Result<(), SimulationError> {
+        self.step_fixed()
+    }
+
     /// Advances every particle by exactly one fixed timestep using velocity Verlet.
     ///
     /// Acceleration is evaluated at the current positions, candidate positions
@@ -419,6 +672,15 @@ impl World {
             self.next_states[index].velocity = next_velocity;
         }
 
+        // Contacts operate only on candidate states. On an error, reusable
+        // broad- and narrow-phase buffers are cleared so a retry starts clean.
+        if let Err(error) = self.process_contacts() {
+            self.proxies.clear();
+            self.candidate_pairs.clear();
+            self.contacts.clear();
+            return Err(error);
+        }
+
         // Commit only after every candidate has passed validation. No operation
         // in this loop allocates or can fail.
         for (particle, next_state) in self.particles.iter_mut().zip(self.next_states.iter()) {
@@ -430,6 +692,45 @@ impl World {
         self.step_index = next_step_index;
         self.elapsed_seconds = next_elapsed_seconds;
         Ok(())
+    }
+
+    fn process_contacts(&mut self) -> Result<(), SimulationError> {
+        let has_sphere_colliders = self
+            .particles
+            .iter()
+            .any(|particle| particle.sphere_collider.is_some());
+        if !has_sphere_colliders {
+            self.candidate_pairs.clear();
+            self.contacts.clear();
+            return Ok(());
+        }
+
+        generate_candidates(
+            BroadPhaseConfig {
+                world_id: self.world_id,
+                swept: true,
+                pair_capacity: self.contact_pair_capacity,
+            },
+            &self.particles,
+            &self.static_colliders,
+            &self.next_states,
+            &mut self.proxies,
+            &mut self.candidate_pairs,
+        )?;
+        build_contacts(
+            self.world_id,
+            &self.particles,
+            &self.static_colliders,
+            &self.next_states,
+            &self.candidate_pairs,
+            &mut self.contacts,
+            self.contact_pair_capacity,
+        )?;
+        solve_contacts(
+            &mut self.contacts,
+            &mut self.next_states,
+            self.fixed_dt_seconds,
+        )
     }
 
     fn calculate_accelerations(
