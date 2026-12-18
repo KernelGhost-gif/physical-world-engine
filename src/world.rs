@@ -241,10 +241,7 @@ impl World {
     /// Enabled bodies participate in rotational contact effective mass, so
     /// tangential contact impulses can generate spin. Bodies remain
     /// translation-only by default to preserve the established contact model.
-    pub fn enable_rotational_dynamics(
-        &mut self,
-        body: BodyId,
-    ) -> Result<(), SimulationError> {
+    pub fn enable_rotational_dynamics(&mut self, body: BodyId) -> Result<(), SimulationError> {
         if body.world_id != self.world_id {
             return Err(SimulationError::InvalidBodyId);
         }
