@@ -62,18 +62,18 @@ fn torque_uses_full_body_space_inertia_and_rotates_body() {
     assert!(angular_velocity.y.abs() < 1.0e-12);
     assert!(angular_velocity.z.abs() < 1.0e-12);
 
-    let rotated_x = world
+    let rotated_y = world
         .orientation(body)
         .unwrap()
-        .rotate(Vec3::new(1.0, 0.0, 0.0));
-    assert!(rotated_x.y.abs() < 1.0e-10);
-    assert!(rotated_x.z.abs() < 1.0e-10);
-    assert!(rotated_x.x < 1.0);
+        .rotate(Vec3::new(0.0, 1.0, 0.0));
+    assert!(rotated_y.x.abs() < 1.0e-10);
+    assert!(rotated_y.y < 1.0);
+    assert!(rotated_y.z > 0.0);
 }
 
 #[test]
 fn tensor_aware_contact_transfers_tangent_impulse_into_spin() {
-    let mut world = World::new(1.0 / 120.0, Vec3::ZERO).unwrap();
+    let mut world = World::new(1.0 / 120.0, Vec3::new(0.0, -9.81, 0.0)).unwrap();
     let body = world
         .add_particle(Vec3::new(0.0, 0.45, 0.0), Vec3::new(1.0, 0.0, 0.0), 1.0)
         .unwrap();
