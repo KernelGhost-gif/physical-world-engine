@@ -491,12 +491,16 @@ fn valid_scene_spec_constructs_and_simulates_a_tabletop_drop() {
         mass_kg: 1.0,
         position: Vec3::new(0.0, 2.0, 0.0),
         velocity: Vec3::ZERO,
+        angular_velocity: Vec3::ZERO,
+        rotational_dynamics_enabled: false,
         collider: Some(SphereCollider::new(0.25, mat).unwrap()),
     });
     scene.bodies.push(DynamicBodySpec {
         mass_kg: 2.0,
         position: Vec3::new(0.0, 3.0, 0.0),
         velocity: Vec3::ZERO,
+        angular_velocity: Vec3::ZERO,
+        rotational_dynamics_enabled: false,
         collider: Some(SphereCollider::new(0.2, mat).unwrap()),
     });
 
@@ -532,6 +536,8 @@ fn invalid_scene_specs_fail_with_structured_errors() {
         mass_kg: 1.0,
         position: Vec3::ZERO,
         velocity: Vec3::ZERO,
+        angular_velocity: Vec3::ZERO,
+        rotational_dynamics_enabled: false,
         collider: Some(SphereCollider {
             radius_m: -0.1,
             material: mat,
@@ -547,6 +553,8 @@ fn invalid_scene_specs_fail_with_structured_errors() {
         mass_kg: 1.0,
         position: Vec3::ZERO,
         velocity: Vec3::ZERO,
+        angular_velocity: Vec3::ZERO,
+        rotational_dynamics_enabled: false,
         collider: Some(SphereCollider {
             radius_m: 0.5,
             material: Material {
@@ -566,6 +574,8 @@ fn invalid_scene_specs_fail_with_structured_errors() {
         mass_kg: 1.0,
         position: Vec3::ZERO,
         velocity: Vec3::ZERO,
+        angular_velocity: Vec3::ZERO,
+        rotational_dynamics_enabled: false,
         collider: Some(SphereCollider {
             radius_m: 0.5,
             material: Material {
@@ -607,6 +617,8 @@ fn invalid_scene_specs_fail_with_structured_errors() {
         mass_kg: 1.0,
         position: Vec3::new(f64::NAN, 0.0, 0.0),
         velocity: Vec3::ZERO,
+        angular_velocity: Vec3::ZERO,
+        rotational_dynamics_enabled: false,
         collider: None,
     });
     assert_eq!(

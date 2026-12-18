@@ -18,19 +18,19 @@ A deterministic, dependency-free Rust 2021 library using SI units and f64 physic
 
 ### Contact model
 
-The first terrestrial contact model is translational-only. It does not model angular velocity, rotational inertia, spin friction, rolling resistance, or torque. Adaptive collision substepping is bounded to 256 accepted substeps per public fixed step and 16 retries per candidate substep; exceeding either limit returns CollisionSubstepLimitExceeded without committing the outer step.
+Spherical colliders can opt into a homogeneous solid-sphere rotational model with moment of inertia I = 2/5 m r^2. Use World::enable_rotational_dynamics, set_angular_velocity, apply_torque, or the scene's rotational_dynamics_enabled flag. Bodies that do not opt in preserve the established translation-only contact response. Enabled bodies evaluate contact-point velocity as v + omega x r and use rotational effective mass so tangential friction transfers angular momentum and produces rolling. Normal and friction impulses update spin transactionally. The engine does not yet track orientation or support non-spherical inertia tensors. Adaptive collision substepping is bounded to 256 accepted substeps per public fixed step and 16 retries per candidate substep; exceeding either limit returns CollisionSubstepLimitExceeded without committing the outer step.
 
 The deterministic broad phase uses Sweep-and-Prune on X, then checks Y and Z overlap. Sphere proxy bounds are expanded by radius plus the 1 mm contact slop and swept between current and candidate positions. Static planes are always candidates; static AABBs use their exact bounds. Candidate pairs are canonicalized by world-local insertion IDs. Static-static pairs are ignored.
 
 The narrow phase generates one-point manifolds for sphere-sphere, sphere-plane, and sphere-AABB. Coincident sphere centers use a deterministic +X fallback normal. Sphere centers inside an AABB are projected outward through the nearest face using the fixed -X,+X,-Y,+Y,-Z,+Z tie-break order.
 
-Contact response uses eight deterministic projected sequential-impulse iterations. Normal restitution is disabled for approach speeds below 0.5 m/s. Tangential impulses are limited by combined Coulomb friction coefficients; dynamic friction never requests more impulse than is required to stop the current tangential slip. Impulse-induced velocity changes contribute a half-step position update, while penetration projection is split from velocity so it cannot create artificial rebound.
+Contact response uses eight deterministic projected sequential-impulse iterations. For rotationally enabled bodies, point velocities are evaluated at the manifold contact point as v + omega x r. Effective mass includes each body's inverse mass and, when enabled, its scalar sphere inverse inertia; normal and tangential impulses update both linear and angular velocity. Normal restitution is disabled for approach speeds below 0.5 m/s. Tangential impulses are limited by combined Coulomb friction coefficients; dynamic friction never requests more impulse than is required to stop the current tangential slip. Impulse-induced translational velocity changes contribute a half-step position update, while penetration projection is split from velocity so it cannot create artificial rebound.
 
 The positional solver uses a 1 mm contact slop and corrects 80% of penetration beyond that slop. These are numerical settings, not universal physical constants.
 
 ### Scene ingestion contract
 
-The \`SceneSpec\` type is the dependency-free versioned boundary between a video-to-3D reconstruction service and the physics engine. Version 1 supports right-handed Y-up metres. It carries fixed timestep, uniform acceleration, optional pairwise-gravity settings, static environment geometry, dynamic body mass/initial kinematics/material/collider, and a configured contact-pair capacity.
+The \`SceneSpec\` type is the dependency-free versioned boundary between a video-to-3D reconstruction service and the physics engine. Version 2 supports right-handed Y-up metres. It carries fixed timestep, uniform acceleration, optional pairwise-gravity settings, static environment geometry, dynamic body mass/initial linear and angular kinematics, an opt-in spherical-rotation flag, material/collider, and a configured contact-pair capacity.
 
 \`World::from_scene(&SceneSpec)\` validates the complete input and builds a temporary world. It returns a world only when every scene element passes validation. The schema deliberately excludes codecs, model runtimes, renderers, and network services; an upstream adapter converts their output into the plain Rust structures.
 
@@ -68,6 +68,8 @@ scene.bodies.push(DynamicBodySpec {
     mass_kg: 1.0,
     position: Vec3::new(0.0, 2.0, 0.0),
     velocity: Vec3::ZERO,
+    angular_velocity: Vec3::ZERO,
+    rotational_dynamics_enabled: false,
     collider: Some(SphereCollider::new(0.25, material)?),
 });
 
@@ -94,4 +96,4 @@ The benchmarks are smoke/performance measurements, not pass/fail performance thr
 
 ### Current scope limits
 
-Not implemented: full time-of-impact CCD, arbitrary triangle meshes, convex hulls, rigid-body rotation, joints, articulated mechanisms, deformable materials, fluids, video decoding, neural reconstruction, or rendering.
+Not implemented: full time-of-impact CCD, arbitrary triangle meshes, convex hulls, general oriented rigid bodies with non-spherical inertia tensors, joints, articulated mechanisms, deformable materials, fluids, video decoding, neural reconstruction, or rendering.

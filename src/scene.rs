@@ -4,7 +4,7 @@ use crate::{
 };
 
 /// Current version of the video-reconstruction to physics handoff schema.
-pub const SCENE_SCHEMA_VERSION: u32 = 1;
+pub const SCENE_SCHEMA_VERSION: u32 = 2;
 
 /// Supported scene coordinate conventions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,6 +36,13 @@ pub struct DynamicBodySpec {
     pub position: Vec3,
     /// Initial linear velocity in metres per second.
     pub velocity: Vec3,
+    /// Initial angular velocity in radians per second. Nonzero values require
+    /// a sphere collider and implicitly enable rotational dynamics.
+    pub angular_velocity: Vec3,
+    /// Enables rotational dynamics for a sphere, allowing contact friction and
+    /// applied torques to change angular velocity even when initial spin is zero.
+    /// Disabled bodies preserve the original translation-only contact response.
+    pub rotational_dynamics_enabled: bool,
     /// Optional dynamic sphere collider. Bodies without one retain point-mass
     /// behavior and do not participate in contact generation.
     pub collider: Option<SphereCollider>,
@@ -92,7 +99,7 @@ pub struct SceneSpec {
 }
 
 impl SceneSpec {
-    /// Creates an empty version-1 scene using the engine's SI, Y-up convention.
+    /// Creates an empty version-2 scene using the engine's SI, Y-up convention.
     #[must_use]
     pub fn new(fixed_dt_seconds: f64, gravity_meters_per_second_squared: Vec3) -> Self {
         Self {

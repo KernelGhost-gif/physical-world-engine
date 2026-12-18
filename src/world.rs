@@ -5,7 +5,7 @@ use crate::{
     collider::{SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane},
     contact::{build_contacts, solve_contacts, ContactConstraint, ContactManifold},
     error::SimulationError,
-    particle::{NextState, Particle},
+    particle::{sphere_inertia, NextState, Particle},
     scene::{CoordinateConvention, SceneSpec, StaticColliderSpec, SCENE_SCHEMA_VERSION},
     BodyId, ParticleState, Vec3,
 };
@@ -236,6 +236,102 @@ impl World {
         Ok(())
     }
 
+    /// Enables spherical rotational dynamics for a body.
+    ///
+    /// Enabled bodies participate in rotational contact effective mass, so
+    /// tangential contact impulses can generate spin. Bodies remain
+    /// translation-only by default to preserve the established contact model.
+    pub fn enable_rotational_dynamics(&mut self, body: BodyId) -> Result<(), SimulationError> {
+        if body.world_id != self.world_id {
+            return Err(SimulationError::InvalidBodyId);
+        }
+
+        let particle = self
+            .particles
+            .get_mut(body.index)
+            .ok_or(SimulationError::InvalidBodyId)?;
+        if particle.sphere_collider.is_none() {
+            return Err(SimulationError::RotationalDynamicsRequiresSphereCollider);
+        }
+        particle.rotational_dynamics_enabled = true;
+        Ok(())
+    }
+
+    /// Adds a world-space torque in newton metres for the next successful
+    /// fixed step. Multiple calls accumulate; a failed step retains the torque.
+    /// Applying torque enables rotational dynamics on the spherical body.
+    pub fn apply_torque(
+        &mut self,
+        body: BodyId,
+        torque_newton_metres: Vec3,
+    ) -> Result<(), SimulationError> {
+        if !torque_newton_metres.is_finite() {
+            return Err(SimulationError::NonFiniteTorque);
+        }
+        if body.world_id != self.world_id {
+            return Err(SimulationError::InvalidBodyId);
+        }
+
+        let particle = self
+            .particles
+            .get_mut(body.index)
+            .ok_or(SimulationError::InvalidBodyId)?;
+        let collider = particle
+            .sphere_collider
+            .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+        if torque_newton_metres != Vec3::ZERO {
+            sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
+        }
+
+        let accumulated_torque = particle.accumulated_torque + torque_newton_metres;
+        if !accumulated_torque.is_finite() {
+            return Err(SimulationError::TorqueOverflow);
+        }
+        particle.accumulated_torque = accumulated_torque;
+        particle.rotational_dynamics_enabled = true;
+        Ok(())
+    }
+
+    /// Sets a spherical body's angular velocity in world radians per second.
+    pub fn set_angular_velocity(
+        &mut self,
+        body: BodyId,
+        angular_velocity_radians_per_second: Vec3,
+    ) -> Result<(), SimulationError> {
+        if !angular_velocity_radians_per_second.is_finite() {
+            return Err(SimulationError::NonFiniteAngularVelocity);
+        }
+        if body.world_id != self.world_id {
+            return Err(SimulationError::InvalidBodyId);
+        }
+
+        let particle = self
+            .particles
+            .get_mut(body.index)
+            .ok_or(SimulationError::InvalidBodyId)?;
+        let collider = particle
+            .sphere_collider
+            .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+        if angular_velocity_radians_per_second != Vec3::ZERO {
+            sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
+        }
+        particle.angular_velocity = angular_velocity_radians_per_second;
+        particle.rotational_dynamics_enabled = true;
+        Ok(())
+    }
+
+    /// Returns a body's angular velocity, or None for an invalid body ID.
+    /// Bodies without sphere colliders are point masses and always report zero.
+    #[must_use]
+    pub fn angular_velocity(&self, body: BodyId) -> Option<Vec3> {
+        if body.world_id != self.world_id {
+            return None;
+        }
+        self.particles
+            .get(body.index)
+            .map(|particle| particle.angular_velocity)
+    }
+
     /// Returns a copy of a particle's current state, or None for an invalid ID.
     #[must_use]
     pub fn particle(&self, body: BodyId) -> Option<ParticleState> {
@@ -252,6 +348,16 @@ impl World {
     #[must_use]
     pub fn len(&self) -> usize {
         self.particles.len()
+    }
+
+    /// Returns the stable world-local identifier for an insertion-order body
+    /// slot, or None when the index is outside this world.
+    #[must_use]
+    pub fn body_id(&self, index: usize) -> Option<BodyId> {
+        self.particles.get(index).map(|_| BodyId {
+            world_id: self.world_id,
+            index,
+        })
     }
 
     /// Returns true when the world contains no particles.
@@ -344,12 +450,11 @@ impl World {
             return Err(SimulationError::InvalidBodyId);
         }
 
-        let was_collidable = self
+        let particle = self
             .particles
             .get(body.index)
-            .ok_or(SimulationError::InvalidBodyId)?
-            .sphere_collider
-            .is_some();
+            .ok_or(SimulationError::InvalidBodyId)?;
+        let was_collidable = particle.sphere_collider.is_some();
 
         self.ensure_contact_capacity_initialized()?;
         let dynamic_count = self
@@ -500,6 +605,12 @@ impl World {
             let id = world.add_particle(body.position, body.velocity, body.mass_kg)?;
             if let Some(collider) = body.collider {
                 world.add_sphere_collider(id, collider)?;
+                if body.rotational_dynamics_enabled || body.angular_velocity != Vec3::ZERO {
+                    world.enable_rotational_dynamics(id)?;
+                    world.set_angular_velocity(id, body.angular_velocity)?;
+                }
+            } else if body.rotational_dynamics_enabled || body.angular_velocity != Vec3::ZERO {
+                return Err(SimulationError::RotationalDynamicsRequiresSphereCollider);
             }
         }
 
@@ -522,12 +633,50 @@ impl World {
         Ok(momentum)
     }
 
+    /// Returns total angular momentum about the world origin in kg m^2/s.
+    ///
+    /// Includes orbital angular momentum for every point mass and intrinsic
+    /// spin angular momentum for bodies with spherical colliders.
+    pub fn total_angular_momentum_kg_m2_per_s(&self) -> Result<Vec3, SimulationError> {
+        let mut total = Vec3::ZERO;
+
+        for particle in &self.particles {
+            let state = particle.state;
+            let linear_momentum = state.velocity * state.mass_kg;
+            let orbital = state.position.cross(linear_momentum);
+            let spin = if particle.rotational_dynamics_enabled
+                && particle.angular_velocity != Vec3::ZERO
+            {
+                let collider = particle
+                    .sphere_collider
+                    .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+                let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
+                particle.angular_velocity * moment
+            } else {
+                Vec3::ZERO
+            };
+            let next = total + orbital + spin;
+
+            if !linear_momentum.is_finite()
+                || !orbital.is_finite()
+                || !spin.is_finite()
+                || !next.is_finite()
+            {
+                return Err(SimulationError::StateOverflow);
+            }
+            total = next;
+        }
+
+        Ok(total)
+    }
+
     /// Returns kinetic plus potential mechanical energy in joules.
     ///
     /// The potential includes the configured uniform acceleration field and
-    /// Plummer-softened pairwise gravity. Accumulated one-step forces are not
-    /// included; use this diagnostic between steps when no such forces are
-    /// pending. A non-finite result or an unsoftened coincident pair is an error.
+    /// Plummer-softened pairwise gravity. Spherical bodies also contribute
+    /// rotational kinetic energy. Accumulated one-step forces and torques are
+    /// not included; use this diagnostic between steps when none are pending.
+    /// A non-finite result or an unsoftened coincident pair is an error.
     pub fn total_energy_joules(&self) -> Result<f64, SimulationError> {
         let mut total_energy = 0.0;
 
@@ -537,13 +686,29 @@ impl World {
             let kinetic_energy = 0.5 * state.mass_kg * speed * speed;
             let external_potential =
                 -state.mass_kg * self.gravity_meters_per_second_squared.dot(state.position);
+            let rotational_energy = if particle.rotational_dynamics_enabled
+                && particle.angular_velocity != Vec3::ZERO
+            {
+                let collider = particle
+                    .sphere_collider
+                    .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+                let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
+                let angular_speed = particle.angular_velocity.length();
+                0.5 * moment * angular_speed * angular_speed
+            } else {
+                0.0
+            };
 
-            if !speed.is_finite() || !kinetic_energy.is_finite() || !external_potential.is_finite()
+            if !speed.is_finite()
+                || !kinetic_energy.is_finite()
+                || !external_potential.is_finite()
+                || !particle.angular_velocity.is_finite()
+                || !rotational_energy.is_finite()
             {
                 return Err(SimulationError::StateOverflow);
             }
 
-            total_energy += kinetic_energy + external_potential;
+            total_energy += kinetic_energy + rotational_energy + external_potential;
             if !total_energy.is_finite() {
                 return Err(SimulationError::StateOverflow);
             }
@@ -633,7 +798,9 @@ impl World {
         // in this loop allocates or can fail.
         for (particle, working) in self.particles.iter_mut().zip(self.working_particles.iter()) {
             particle.state = working.state;
+            particle.angular_velocity = working.angular_velocity;
             particle.accumulated_force = Vec3::ZERO;
+            particle.accumulated_torque = Vec3::ZERO;
         }
 
         self.step_index = next_step_index;
@@ -842,6 +1009,24 @@ impl World {
                 return Err(SimulationError::StateOverflow);
             }
             self.next_states[index].velocity = next_velocity;
+
+            let next_angular_velocity = if !particle.rotational_dynamics_enabled
+                || particle.accumulated_torque == Vec3::ZERO
+            {
+                particle.angular_velocity
+            } else {
+                let collider = particle
+                    .sphere_collider
+                    .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+                let (_, inverse_inertia) =
+                    sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
+                let angular_acceleration = particle.accumulated_torque * inverse_inertia;
+                particle.angular_velocity + angular_acceleration * substep_seconds
+            };
+            if !next_angular_velocity.is_finite() {
+                return Err(SimulationError::StateOverflow);
+            }
+            self.next_states[index].angular_velocity = next_angular_velocity;
         }
 
         if let Some(maximum_displacement) = self.collision_displacement_limit()? {
@@ -861,6 +1046,7 @@ impl World {
         {
             particle.state.position = next_state.position;
             particle.state.velocity = next_state.velocity;
+            particle.angular_velocity = next_state.angular_velocity;
         }
 
         Ok(true)
