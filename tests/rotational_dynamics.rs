@@ -81,6 +81,7 @@ fn sliding_sphere_receives_spin_from_friction_and_reaches_rolling_contact() {
     world
         .add_sphere_collider(body, SphereCollider::new(0.5, surface).unwrap())
         .unwrap();
+    world.enable_rotational_dynamics(body).unwrap();
 
     let initial_energy = world.total_energy_joules().unwrap();
     for _ in 0..240 {
@@ -144,6 +145,7 @@ fn scene_schema_v2_preserves_initial_spherical_spin() {
         position: Vec3::new(1.0, 2.0, 3.0),
         velocity: Vec3::new(0.1, 0.2, 0.3),
         angular_velocity: expected,
+        rotational_dynamics_enabled: true,
         collider: Some(SphereCollider::new(0.25, surface).unwrap()),
     });
 
@@ -186,6 +188,7 @@ fn scene_ingestion_does_not_require_representable_inertia_for_zero_spin() {
         position: Vec3::ZERO,
         velocity: Vec3::ZERO,
         angular_velocity: Vec3::ZERO,
+        rotational_dynamics_enabled: false,
         collider: Some(SphereCollider::new(0.5, material(0.0, 0.0, 0.0)).unwrap()),
     });
 

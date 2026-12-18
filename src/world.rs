@@ -236,10 +236,33 @@ impl World {
         Ok(())
     }
 
+    /// Enables spherical rotational dynamics for a body.
+    ///
+    /// Enabled bodies participate in rotational contact effective mass, so
+    /// tangential contact impulses can generate spin. Bodies remain
+    /// translation-only by default to preserve the established contact model.
+    pub fn enable_rotational_dynamics(
+        &mut self,
+        body: BodyId,
+    ) -> Result<(), SimulationError> {
+        if body.world_id != self.world_id {
+            return Err(SimulationError::InvalidBodyId);
+        }
+
+        let particle = self
+            .particles
+            .get_mut(body.index)
+            .ok_or(SimulationError::InvalidBodyId)?;
+        if particle.sphere_collider.is_none() {
+            return Err(SimulationError::RotationalDynamicsRequiresSphereCollider);
+        }
+        particle.rotational_dynamics_enabled = true;
+        Ok(())
+    }
+
     /// Adds a world-space torque in newton metres for the next successful
     /// fixed step. Multiple calls accumulate; a failed step retains the torque.
-    /// Rotational dynamics currently require a spherical collider, modeled as a
-    /// homogeneous solid sphere with moment of inertia 2/5 m r^2.
+    /// Applying torque enables rotational dynamics on the spherical body.
     pub fn apply_torque(
         &mut self,
         body: BodyId,
@@ -268,6 +291,7 @@ impl World {
             return Err(SimulationError::TorqueOverflow);
         }
         particle.accumulated_torque = accumulated_torque;
+        particle.rotational_dynamics_enabled = true;
         Ok(())
     }
 
@@ -295,6 +319,7 @@ impl World {
             sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
         }
         particle.angular_velocity = angular_velocity_radians_per_second;
+        particle.rotational_dynamics_enabled = true;
         Ok(())
     }
 
@@ -583,10 +608,11 @@ impl World {
             let id = world.add_particle(body.position, body.velocity, body.mass_kg)?;
             if let Some(collider) = body.collider {
                 world.add_sphere_collider(id, collider)?;
-                if body.angular_velocity != Vec3::ZERO {
+                if body.rotational_dynamics_enabled || body.angular_velocity != Vec3::ZERO {
+                    world.enable_rotational_dynamics(id)?;
                     world.set_angular_velocity(id, body.angular_velocity)?;
                 }
-            } else if body.angular_velocity != Vec3::ZERO {
+            } else if body.rotational_dynamics_enabled || body.angular_velocity != Vec3::ZERO {
                 return Err(SimulationError::RotationalDynamicsRequiresSphereCollider);
             }
         }
@@ -621,13 +647,14 @@ impl World {
             let state = particle.state;
             let linear_momentum = state.velocity * state.mass_kg;
             let orbital = state.position.cross(linear_momentum);
-            let spin = if let Some(collider) = particle.sphere_collider {
-                if particle.angular_velocity == Vec3::ZERO {
-                    Vec3::ZERO
-                } else {
-                    let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
-                    particle.angular_velocity * moment
-                }
+            let spin = if particle.rotational_dynamics_enabled
+                && particle.angular_velocity != Vec3::ZERO
+            {
+                let collider = particle
+                    .sphere_collider
+                    .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+                let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
+                particle.angular_velocity * moment
             } else {
                 Vec3::ZERO
             };
@@ -662,14 +689,15 @@ impl World {
             let kinetic_energy = 0.5 * state.mass_kg * speed * speed;
             let external_potential =
                 -state.mass_kg * self.gravity_meters_per_second_squared.dot(state.position);
-            let rotational_energy = if let Some(collider) = particle.sphere_collider {
-                if particle.angular_velocity == Vec3::ZERO {
-                    0.0
-                } else {
-                    let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
-                    let angular_speed = particle.angular_velocity.length();
-                    0.5 * moment * angular_speed * angular_speed
-                }
+            let rotational_energy = if particle.rotational_dynamics_enabled
+                && particle.angular_velocity != Vec3::ZERO
+            {
+                let collider = particle
+                    .sphere_collider
+                    .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+                let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
+                let angular_speed = particle.angular_velocity.length();
+                0.5 * moment * angular_speed * angular_speed
             } else {
                 0.0
             };
@@ -985,15 +1013,18 @@ impl World {
             }
             self.next_states[index].velocity = next_velocity;
 
-            let next_angular_velocity = if particle.accumulated_torque == Vec3::ZERO {
+            let next_angular_velocity = if !particle.rotational_dynamics_enabled
+                || particle.accumulated_torque == Vec3::ZERO
+            {
                 particle.angular_velocity
-            } else if let Some(collider) = particle.sphere_collider {
+            } else {
+                let collider = particle
+                    .sphere_collider
+                    .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
                 let (_, inverse_inertia) =
                     sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
                 let angular_acceleration = particle.accumulated_torque * inverse_inertia;
                 particle.angular_velocity + angular_acceleration * substep_seconds
-            } else {
-                particle.angular_velocity
             };
             if !next_angular_velocity.is_finite() {
                 return Err(SimulationError::StateOverflow);

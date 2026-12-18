@@ -267,21 +267,35 @@ fn candidate_velocity(
     let state_a = states
         .get(body.index)
         .ok_or(SimulationError::InvalidBodyId)?;
-    let arm_a = contact_point - state_a.position;
-    let velocity_a = state_a.velocity + state_a.angular_velocity.cross(arm_a);
+    let velocity_a = if state_a.angular_velocity == Vec3::ZERO {
+        state_a.velocity
+    } else {
+        let arm_a = contact_point - state_a.position;
+        if !arm_a.is_finite() {
+            return Err(SimulationError::StateOverflow);
+        }
+        state_a.velocity + state_a.angular_velocity.cross(arm_a)
+    };
 
     let velocity_b = match target {
         CandidateTarget::Body(other) => {
             let state_b = states
                 .get(other.index)
                 .ok_or(SimulationError::InvalidBodyId)?;
-            let arm_b = contact_point - state_b.position;
-            state_b.velocity + state_b.angular_velocity.cross(arm_b)
+            if state_b.angular_velocity == Vec3::ZERO {
+                state_b.velocity
+            } else {
+                let arm_b = contact_point - state_b.position;
+                if !arm_b.is_finite() {
+                    return Err(SimulationError::StateOverflow);
+                }
+                state_b.velocity + state_b.angular_velocity.cross(arm_b)
+            }
         }
         CandidateTarget::Static(_) => Vec3::ZERO,
     };
 
-    if !arm_a.is_finite() || !velocity_a.is_finite() || !velocity_b.is_finite() {
+    if !velocity_a.is_finite() || !velocity_b.is_finite() {
         return Err(SimulationError::StateOverflow);
     }
     Ok((velocity_a, velocity_b))
@@ -292,34 +306,45 @@ fn effective_inverse_mass(
     states: &[NextState],
     direction: Vec3,
 ) -> Result<f64, SimulationError> {
-    let state_a = states
-        .get(contact.manifold.body.index)
-        .ok_or(SimulationError::InvalidBodyId)?;
-    let arm_a = contact.manifold.contact_point - state_a.position;
-    let angular_axis_a = arm_a.cross(direction);
-    let rotational_a = contact.inverse_inertia_a * angular_axis_a.length_squared();
+    let rotational_a = if contact.inverse_inertia_a > 0.0 {
+        let state_a = states
+            .get(contact.manifold.body.index)
+            .ok_or(SimulationError::InvalidBodyId)?;
+        let arm_a = contact.manifold.contact_point - state_a.position;
+        let angular_axis_a = arm_a.cross(direction);
+        let rotational = contact.inverse_inertia_a * angular_axis_a.length_squared();
+        if !arm_a.is_finite() || !angular_axis_a.is_finite() || !rotational.is_finite() {
+            return Err(SimulationError::StateOverflow);
+        }
+        rotational
+    } else {
+        0.0
+    };
 
     let (inverse_mass_b, rotational_b) = match contact.manifold.other {
         CandidateTarget::Body(body_b) => {
             let state_b = states
                 .get(body_b.index)
                 .ok_or(SimulationError::InvalidBodyId)?;
-            let arm_b = contact.manifold.contact_point - state_b.position;
-            let angular_axis_b = arm_b.cross(direction);
-            (
-                contact.inverse_mass_b,
-                contact.inverse_inertia_b * angular_axis_b.length_squared(),
-            )
+            let rotational = if contact.inverse_inertia_b > 0.0 {
+                let arm_b = contact.manifold.contact_point - state_b.position;
+                let angular_axis_b = arm_b.cross(direction);
+                let value = contact.inverse_inertia_b * angular_axis_b.length_squared();
+                if !arm_b.is_finite() || !angular_axis_b.is_finite() || !value.is_finite() {
+                    return Err(SimulationError::StateOverflow);
+                }
+                value
+            } else {
+                0.0
+            };
+            (contact.inverse_mass_b, rotational)
         }
         CandidateTarget::Static(_) => (0.0, 0.0),
     };
 
     let inverse_effective_mass =
         contact.inverse_mass_a + inverse_mass_b + rotational_a + rotational_b;
-    if !arm_a.is_finite()
-        || !angular_axis_a.is_finite()
-        || !rotational_a.is_finite()
-        || !rotational_b.is_finite()
+    if !rotational_b.is_finite()
         || !inverse_effective_mass.is_finite()
         || inverse_effective_mass <= 0.0
     {
@@ -380,8 +405,11 @@ pub(crate) fn build_contacts(
                     pair.body, body_b, sphere_a, sphere_b, position_a, position_b,
                 )?;
                 let inverse_mass = 1.0 / particle_b.state.mass_kg;
-                let (_, inverse_inertia) =
-                    sphere_inertia(particle_b.state.mass_kg, sphere_b.radius_m)?;
+                let inverse_inertia = if particle_b.rotational_dynamics_enabled {
+                    sphere_inertia(particle_b.state.mass_kg, sphere_b.radius_m)?.1
+                } else {
+                    0.0
+                };
                 if !inverse_mass.is_finite() {
                     return Err(SimulationError::StateOverflow);
                 }
@@ -424,7 +452,11 @@ pub(crate) fn build_contacts(
         let (restitution, static_friction, dynamic_friction) =
             combined_material(sphere_a.material, material_b)?;
         let inverse_mass_a = 1.0 / particle_a.state.mass_kg;
-        let (_, inverse_inertia_a) = sphere_inertia(particle_a.state.mass_kg, sphere_a.radius_m)?;
+        let inverse_inertia_a = if particle_a.rotational_dynamics_enabled {
+            sphere_inertia(particle_a.state.mass_kg, sphere_a.radius_m)?.1
+        } else {
+            0.0
+        };
         if !inverse_mass_a.is_finite() {
             return Err(SimulationError::StateOverflow);
         }
@@ -487,9 +519,13 @@ fn apply_impulse(
         .get(body_a_index)
         .copied()
         .ok_or(SimulationError::InvalidBodyId)?;
-    let arm_a = contact.manifold.contact_point - state_a.position;
     let delta_velocity_a = impulse_on_a * contact.inverse_mass_a;
-    let delta_angular_velocity_a = arm_a.cross(impulse_on_a) * contact.inverse_inertia_a;
+    let delta_angular_velocity_a = if contact.inverse_inertia_a > 0.0 {
+        let arm_a = contact.manifold.contact_point - state_a.position;
+        arm_a.cross(impulse_on_a) * contact.inverse_inertia_a
+    } else {
+        Vec3::ZERO
+    };
     let position_delta_a = if adjust_tangential_position {
         delta_velocity_a * half_dt
     } else {
@@ -514,10 +550,14 @@ fn apply_impulse(
                 .get(body_b.index)
                 .copied()
                 .ok_or(SimulationError::InvalidBodyId)?;
-            let arm_b = contact.manifold.contact_point - state_b.position;
             let impulse_on_b = -impulse_on_a;
             let delta_velocity_b = impulse_on_b * contact.inverse_mass_b;
-            let delta_angular_velocity_b = arm_b.cross(impulse_on_b) * contact.inverse_inertia_b;
+            let delta_angular_velocity_b = if contact.inverse_inertia_b > 0.0 {
+                let arm_b = contact.manifold.contact_point - state_b.position;
+                arm_b.cross(impulse_on_b) * contact.inverse_inertia_b
+            } else {
+                Vec3::ZERO
+            };
             let position_delta_b = if adjust_tangential_position {
                 delta_velocity_b * half_dt
             } else {

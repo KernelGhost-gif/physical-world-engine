@@ -26,6 +26,7 @@ pub struct ParticleState {
 pub(crate) struct Particle {
     pub(crate) state: ParticleState,
     pub(crate) angular_velocity: Vec3,
+    pub(crate) rotational_dynamics_enabled: bool,
     pub(crate) accumulated_force: Vec3,
     pub(crate) accumulated_torque: Vec3,
     pub(crate) sphere_collider: Option<SphereCollider>,
@@ -43,6 +44,7 @@ impl Particle {
         Self {
             state,
             angular_velocity: Vec3::ZERO,
+            rotational_dynamics_enabled: false,
             accumulated_force: Vec3::ZERO,
             accumulated_torque: Vec3::ZERO,
             sphere_collider: None,

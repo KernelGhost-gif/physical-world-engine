@@ -37,8 +37,12 @@ pub struct DynamicBodySpec {
     /// Initial linear velocity in metres per second.
     pub velocity: Vec3,
     /// Initial angular velocity in radians per second. Nonzero values require
-    /// a sphere collider; spheres use the solid-sphere inertia model.
+    /// a sphere collider and implicitly enable rotational dynamics.
     pub angular_velocity: Vec3,
+    /// Enables rotational dynamics for a sphere, allowing contact friction and
+    /// applied torques to change angular velocity even when initial spin is zero.
+    /// Disabled bodies preserve the original translation-only contact response.
+    pub rotational_dynamics_enabled: bool,
     /// Optional dynamic sphere collider. Bodies without one retain point-mass
     /// behavior and do not participate in contact generation.
     pub collider: Option<SphereCollider>,
