@@ -1,4 +1,4 @@
-use crate::{SphereCollider, Vec3};
+use crate::{SimulationError, SphereCollider, Vec3};
 
 /// Stable identifier for a particle within the world that created it.
 ///
@@ -25,7 +25,9 @@ pub struct ParticleState {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Particle {
     pub(crate) state: ParticleState,
+    pub(crate) angular_velocity: Vec3,
     pub(crate) accumulated_force: Vec3,
+    pub(crate) accumulated_torque: Vec3,
     pub(crate) sphere_collider: Option<SphereCollider>,
 }
 
@@ -33,14 +35,40 @@ pub(crate) struct Particle {
 pub(crate) struct NextState {
     pub(crate) position: Vec3,
     pub(crate) velocity: Vec3,
+    pub(crate) angular_velocity: Vec3,
 }
 
 impl Particle {
     pub(crate) const fn new(state: ParticleState) -> Self {
         Self {
             state,
+            angular_velocity: Vec3::ZERO,
             accumulated_force: Vec3::ZERO,
+            accumulated_torque: Vec3::ZERO,
             sphere_collider: None,
         }
     }
+}
+
+/// Returns the solid-sphere moment of inertia and its reciprocal.
+///
+/// The engine currently assigns rotational degrees of freedom only to
+/// spherical colliders. Both values must be representable as positive finite
+/// f64 values so integration and contact effective-mass calculations remain
+/// well-defined.
+pub(crate) fn sphere_inertia(
+    mass_kg: f64,
+    radius_m: f64,
+) -> Result<(f64, f64), SimulationError> {
+    let moment = 0.4 * mass_kg * radius_m * radius_m;
+    if !moment.is_finite() || moment <= 0.0 {
+        return Err(SimulationError::StateOverflow);
+    }
+
+    let inverse = 1.0 / moment;
+    if !inverse.is_finite() || inverse <= 0.0 {
+        return Err(SimulationError::StateOverflow);
+    }
+
+    Ok((moment, inverse))
 }

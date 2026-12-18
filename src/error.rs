@@ -21,12 +21,20 @@ pub enum SimulationError {
     NonFiniteVelocity,
     /// An applied force contained a non-finite value.
     NonFiniteForce,
+    /// An applied torque contained a non-finite value.
+    NonFiniteTorque,
+    /// A requested angular velocity contained a non-finite value.
+    NonFiniteAngularVelocity,
     /// The requested body identifier does not refer to a particle in this world.
     InvalidBodyId,
     /// A static collider identifier does not refer to a collider in this world.
     InvalidStaticColliderId,
     /// Accumulating a force would produce a non-finite result.
     ForceOverflow,
+    /// Accumulating a torque would produce a non-finite result.
+    TorqueOverflow,
+    /// Rotational state was requested for a body without a sphere collider.
+    RotationalDynamicsRequiresSphereCollider,
     /// A physical calculation or candidate state would become non-finite.
     StateOverflow,
     /// Advancing simulation time would produce a non-finite result.
@@ -79,11 +87,19 @@ impl fmt::Display for SimulationError {
             Self::NonFinitePosition => "particle position must contain only finite values",
             Self::NonFiniteVelocity => "particle velocity must contain only finite values",
             Self::NonFiniteForce => "applied force must contain only finite values",
+            Self::NonFiniteTorque => "applied torque must contain only finite values",
+            Self::NonFiniteAngularVelocity => {
+                "angular velocity must contain only finite values"
+            }
             Self::InvalidBodyId => "body identifier does not exist in this world",
             Self::InvalidStaticColliderId => {
                 "static collider identifier does not exist in this world"
             }
             Self::ForceOverflow => "accumulated force would become non-finite",
+            Self::TorqueOverflow => "accumulated torque would become non-finite",
+            Self::RotationalDynamicsRequiresSphereCollider => {
+                "rotational dynamics require a sphere collider"
+            }
             Self::StateOverflow => "simulation calculation would produce a non-finite result",
             Self::TimeOverflow => "simulation time would become non-finite",
             Self::StepCounterOverflow => "simulation step counter overflowed",
