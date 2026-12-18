@@ -2,7 +2,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
     broadphase::{generate_candidates, BroadPhaseConfig, CandidatePair, Proxy},
-    collider::{SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane},
+    collider::{
+        OrientedBox, SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane,
+    },
     contact::{build_contacts, solve_contacts, ContactConstraint, ContactManifold},
     error::SimulationError,
     particle::{sphere_inertia, NextState, Particle},
@@ -495,6 +497,15 @@ impl World {
         self.add_static_collider(StaticCollider::Aabb(aabb))
     }
 
+    /// Adds an immovable oriented box and returns its world-local identifier.
+    pub fn add_static_oriented_box(
+        &mut self,
+        oriented_box: OrientedBox,
+    ) -> Result<StaticColliderId, SimulationError> {
+        oriented_box.validate()?;
+        self.add_static_collider(StaticCollider::OrientedBox(oriented_box))
+    }
+
     fn add_static_collider(
         &mut self,
         collider: StaticCollider,
@@ -519,6 +530,15 @@ impl World {
         };
         self.static_colliders.push(collider);
         Ok(id)
+    }
+
+    /// Returns the world-local static collider identifier at an insertion-order index.
+    #[must_use]
+    pub fn static_collider_id(&self, index: usize) -> Option<StaticColliderId> {
+        self.static_colliders.get(index).map(|_| StaticColliderId {
+            world_id: self.world_id,
+            index,
+        })
     }
 
     /// Returns a static collider by its world-local identifier.
@@ -597,6 +617,16 @@ impl World {
                 StaticColliderSpec::Aabb { min, max, material } => {
                     let aabb = StaticAabb::new(min, max, material)?;
                     world.add_static_aabb(aabb)?;
+                }
+                StaticColliderSpec::OrientedBox {
+                    center,
+                    half_extents,
+                    orientation,
+                    material,
+                } => {
+                    let oriented_box =
+                        OrientedBox::new(center, half_extents, orientation, material)?;
+                    world.add_static_oriented_box(oriented_box)?;
                 }
             }
         }

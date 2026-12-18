@@ -1,6 +1,6 @@
 use crate::{
     broadphase::{CandidatePair, CandidateTarget},
-    collider::{Material, SphereCollider, StaticCollider},
+    collider::{Material, OrientedBox, SphereCollider, StaticCollider},
     error::SimulationError,
     particle::{sphere_inertia, NextState, Particle},
     BodyId, StaticColliderId, Vec3,
@@ -239,6 +239,45 @@ fn sphere_aabb_manifold(
     }))
 }
 
+fn sphere_oriented_box_manifold(
+    body: BodyId,
+    sphere: SphereCollider,
+    collider_index: usize,
+    oriented_box: OrientedBox,
+    center_world: Vec3,
+) -> Result<Option<ContactManifold>, SimulationError> {
+    let center_relative = center_world - oriented_box.center;
+    if !center_relative.is_finite() {
+        return Err(SimulationError::StateOverflow);
+    }
+    let center_local = oriented_box.orientation.inverse_rotate(center_relative);
+    if !center_local.is_finite() {
+        return Err(SimulationError::StateOverflow);
+    }
+
+    let Some(mut manifold) = sphere_aabb_manifold(
+        body,
+        sphere,
+        collider_index,
+        -oriented_box.half_extents,
+        oriented_box.half_extents,
+        center_local,
+    )? else {
+        return Ok(None);
+    };
+
+    let world_normal = oriented_box.orientation.rotate(manifold.normal);
+    let world_contact =
+        oriented_box.center + oriented_box.orientation.rotate(manifold.contact_point);
+    if !world_normal.is_finite() || !world_contact.is_finite() {
+        return Err(SimulationError::StateOverflow);
+    }
+
+    manifold.normal = world_normal;
+    manifold.contact_point = world_contact;
+    Ok(Some(manifold))
+}
+
 fn combined_material(a: Material, b: Material) -> Result<(f64, f64, f64), SimulationError> {
     a.validate()?;
     b.validate()?;
@@ -438,6 +477,13 @@ pub(crate) fn build_contacts(
                         static_id.index,
                         aabb.min,
                         aabb.max,
+                        position_a,
+                    )?,
+                    StaticCollider::OrientedBox(oriented_box) => sphere_oriented_box_manifold(
+                        pair.body,
+                        sphere_a,
+                        static_id.index,
+                        oriented_box,
                         position_a,
                     )?,
                 };

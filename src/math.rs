@@ -126,3 +126,120 @@ impl Neg for Vec3 {
         Self::new(-self.x, -self.y, -self.z)
     }
 }
+
+/// A unit quaternion representing a 3D rotation using scalar-first components.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quaternion {
+    /// Scalar component.
+    pub w: f64,
+    /// X component of the vector part.
+    pub x: f64,
+    /// Y component of the vector part.
+    pub y: f64,
+    /// Z component of the vector part.
+    pub z: f64,
+}
+
+impl Quaternion {
+    /// Identity rotation.
+    pub const IDENTITY: Self = Self::new(1.0, 0.0, 0.0, 0.0);
+
+    /// Creates a quaternion value. OrientedBox::new normalizes it.
+    #[must_use]
+    pub const fn new(w: f64, x: f64, y: f64, z: f64) -> Self {
+        Self { w, x, y, z }
+    }
+
+    /// Creates a normalized rotation from an axis and angle in radians.
+    pub fn from_axis_angle(axis: Vec3, angle_radians: f64) -> Result<Self, crate::SimulationError> {
+        if !axis.is_finite() || !angle_radians.is_finite() {
+            return Err(crate::SimulationError::InvalidOrientation);
+        }
+        let scale = axis.x.abs().max(axis.y.abs()).max(axis.z.abs());
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(crate::SimulationError::InvalidOrientation);
+        }
+        let scaled_axis = axis / scale;
+        let unit_axis = scaled_axis / scaled_axis.length();
+        let half_angle = 0.5 * angle_radians;
+        let sine = half_angle.sin();
+        Self::new(
+            half_angle.cos(),
+            unit_axis.x * sine,
+            unit_axis.y * sine,
+            unit_axis.z * sine,
+        )
+        .normalized()
+    }
+
+    /// Returns the normalized equivalent of this quaternion.
+    pub fn normalized(self) -> Result<Self, crate::SimulationError> {
+        if !self.is_finite() {
+            return Err(crate::SimulationError::InvalidOrientation);
+        }
+        let scale = self.w.abs().max(self.x.abs()).max(self.y.abs()).max(self.z.abs());
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(crate::SimulationError::InvalidOrientation);
+        }
+        let scaled = Self::new(self.w / scale, self.x / scale, self.y / scale, self.z / scale);
+        let length = scaled.w.hypot(scaled.x).hypot(scaled.y).hypot(scaled.z);
+        if !length.is_finite() || length <= 0.0 {
+            return Err(crate::SimulationError::InvalidOrientation);
+        }
+        Ok(Self::new(
+            scaled.w / length,
+            scaled.x / length,
+            scaled.y / length,
+            scaled.z / length,
+        ))
+    }
+
+    /// Returns true when all components are finite.
+    #[must_use]
+    pub fn is_finite(self) -> bool {
+        self.w.is_finite() && self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
+    }
+
+    /// Returns true when this value is a unit quaternion within tolerance.
+    #[must_use]
+    pub fn is_normalized(self) -> bool {
+        if !self.is_finite() {
+            return false;
+        }
+        let scale = self.w.abs().max(self.x.abs()).max(self.y.abs()).max(self.z.abs());
+        if scale <= 0.0 {
+            return false;
+        }
+        let length = (self.w / scale)
+            .hypot(self.x / scale)
+            .hypot(self.y / scale)
+            .hypot(self.z / scale);
+        length.is_finite() && (scale - 1.0 / length).abs() <= 1.0e-10
+    }
+
+    /// Returns the conjugate, which is the inverse for unit quaternions.
+    #[must_use]
+    pub const fn conjugate(self) -> Self {
+        Self::new(self.w, -self.x, -self.y, -self.z)
+    }
+
+    /// Rotates a vector using this unit quaternion.
+    #[must_use]
+    pub fn rotate(self, vector: Vec3) -> Vec3 {
+        let vector_part = Vec3::new(self.x, self.y, self.z);
+        let twice_cross = vector_part.cross(vector) * 2.0;
+        vector + twice_cross * self.w + vector_part.cross(twice_cross)
+    }
+
+    /// Rotates a vector by the inverse orientation.
+    #[must_use]
+    pub fn inverse_rotate(self, vector: Vec3) -> Vec3 {
+        self.conjugate().rotate(vector)
+    }
+}
+
+impl Default for Quaternion {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}

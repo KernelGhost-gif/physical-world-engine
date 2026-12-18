@@ -4,7 +4,7 @@ An AI-powered physical world reconstruction and simulation engine that transform
 
 ## Current implementation
 
-A deterministic, dependency-free Rust 2021 library using SI units and f64 physical state. It includes point-mass dynamics, opt-in pairwise Newtonian gravity for compatibility, translational sphere contact, static planes and AABBs, and a versioned scene-ingestion boundary.
+A deterministic, dependency-free Rust 2021 library using SI units and f64 physical state. It includes point-mass dynamics, opt-in pairwise Newtonian gravity, spherical contact with optional spin, static planes, axis-aligned and oriented boxes, and a versioned scene-ingestion boundary.
 
 ### Physical conventions
 
@@ -12,7 +12,7 @@ A deterministic, dependency-free Rust 2021 library using SI units and f64 physic
 - Positive finite dynamic masses and strictly positive finite sphere radii.
 - Sphere materials require restitution in [0, 1], nonnegative static and dynamic friction, and dynamic friction no greater than static friction.
 - Static plane normals are normalized on construction; the plane equation is dot(normal, position) = offset. The normal points into the free half-space.
-- Static AABBs are finite and ordered. Their entire volume is treated as solid.
+- Static AABBs are finite and ordered. Oriented boxes use positive local half-extents and a normalized local-to-world quaternion. Both box types treat their entire volume as solid.
 - Bodies without sphere colliders remain point masses and do not participate in contacts.
 - The existing pairwise-gravity API is preserved and disabled by default.
 
@@ -20,9 +20,9 @@ A deterministic, dependency-free Rust 2021 library using SI units and f64 physic
 
 Spherical colliders can opt into a homogeneous solid-sphere rotational model with moment of inertia I = 2/5 m r^2. Use World::enable_rotational_dynamics, set_angular_velocity, apply_torque, or the scene's rotational_dynamics_enabled flag. Bodies that do not opt in preserve the established translation-only contact response. Enabled bodies evaluate contact-point velocity as v + omega x r and use rotational effective mass so tangential friction transfers angular momentum and produces rolling. Normal and friction impulses update spin transactionally. The engine does not yet track orientation or support non-spherical inertia tensors. Adaptive collision substepping is bounded to 256 accepted substeps per public fixed step and 16 retries per candidate substep; exceeding either limit returns CollisionSubstepLimitExceeded without committing the outer step.
 
-The deterministic broad phase uses Sweep-and-Prune on X, then checks Y and Z overlap. Sphere proxy bounds are expanded by radius plus the 1 mm contact slop and swept between current and candidate positions. Static planes are always candidates; static AABBs use their exact bounds. Candidate pairs are canonicalized by world-local insertion IDs. Static-static pairs are ignored.
+The deterministic broad phase uses Sweep-and-Prune on X, then checks Y and Z overlap. Sphere proxy bounds are expanded by radius plus the 1 mm contact slop and swept between current and candidate positions. Static planes are always candidates; static AABBs use exact bounds and oriented boxes use their enclosing world-space AABBs. Candidate pairs are canonicalized by world-local insertion IDs. Static-static pairs are ignored.
 
-The narrow phase generates one-point manifolds for sphere-sphere, sphere-plane, and sphere-AABB. Coincident sphere centers use a deterministic +X fallback normal. Sphere centers inside an AABB are projected outward through the nearest face using the fixed -X,+X,-Y,+Y,-Z,+Z tie-break order.
+The narrow phase generates one-point manifolds for sphere-sphere, sphere-plane, sphere-AABB, and sphere-oriented-box contacts. Oriented-box contact transforms the sphere center into box-local coordinates, reuses the deterministic AABB face/edge/corner logic, and transforms the resulting manifold back to world space. Coincident sphere centers use a deterministic +X fallback normal. Sphere centers inside an AABB are projected outward through the nearest face using the fixed -X,+X,-Y,+Y,-Z,+Z tie-break order.
 
 Contact response uses eight deterministic projected sequential-impulse iterations. For rotationally enabled bodies, point velocities are evaluated at the manifold contact point as v + omega x r. Effective mass includes each body's inverse mass and, when enabled, its scalar sphere inverse inertia; normal and tangential impulses update both linear and angular velocity. Normal restitution is disabled for approach speeds below 0.5 m/s. Tangential impulses are limited by combined Coulomb friction coefficients; dynamic friction never requests more impulse than is required to stop the current tangential slip. Impulse-induced translational velocity changes contribute a half-step position update, while penetration projection is split from velocity so it cannot create artificial rebound.
 
@@ -30,7 +30,7 @@ The positional solver uses a 1 mm contact slop and corrects 80% of penetration b
 
 ### Scene ingestion contract
 
-The \`SceneSpec\` type is the dependency-free versioned boundary between a video-to-3D reconstruction service and the physics engine. Version 2 supports right-handed Y-up metres. It carries fixed timestep, uniform acceleration, optional pairwise-gravity settings, static environment geometry, dynamic body mass/initial linear and angular kinematics, an opt-in spherical-rotation flag, material/collider, and a configured contact-pair capacity.
+The \`SceneSpec\` type is the dependency-free versioned boundary between a video-to-3D reconstruction service and the physics engine. Version 3 supports right-handed Y-up metres and static oriented-box geometry. It carries fixed timestep, uniform acceleration, optional pairwise-gravity settings, static environment geometry including planes, AABBs, and oriented boxes, dynamic body mass/initial linear and angular kinematics, an opt-in spherical-rotation flag, material/collider, and a configured contact-pair capacity.
 
 \`World::from_scene(&SceneSpec)\` validates the complete input and builds a temporary world. It returns a world only when every scene element passes validation. The schema deliberately excludes codecs, model runtimes, renderers, and network services; an upstream adapter converts their output into the plain Rust structures.
 
@@ -44,7 +44,7 @@ The \`SceneSpec\` type is the dependency-free versioned boundary between a video
 
 The SAP broad phase spans the current and candidate sphere centers, expanded by radius and contact slop. The integrator also adaptively subdivides each public fixed step: it limits the estimated path length of every collidable body to half the smallest sphere radius, checks the candidate endpoint speed, and retries a candidate at half duration when that bound is exceeded. The bound is recomputed after every accepted substep, including after contact impulses. This substantially reduces tunnelling through planes and thin finite geometry for the supported sphere colliders. It is not an exact time-of-impact solver: acceleration between endpoints is not analytically bounded, and curved trajectories or workloads requiring more than 256 accepted substeps can still exceed this discrete method.
 
-The contact solver is translational. The first version has no angular effective mass. Restitution and friction impulses are velocity-level; split positional correction does not directly alter velocity. As with other discrete-time solvers, total mechanical energy is not guaranteed to be monotonic in every externally driven or position-projected scene. Isolated collision tests verify dissipative or elastic impulse behavior within floating-point tolerance.
+Contact constraints remain one-point sphere contacts. Spherical bodies may opt into rotational effective mass and spin transfer; static oriented boxes rotate the contact geometry but do not introduce dynamic box inertia. Restitution and friction impulses are velocity-level; split positional correction does not directly alter velocity. As with other discrete-time solvers, total mechanical energy is not guaranteed to be monotonic in every externally driven or position-projected scene. Isolated collision tests verify dissipative or elastic impulse behavior within floating-point tolerance.
 
 ### Example: tabletop scene
 
@@ -96,4 +96,4 @@ The benchmarks are smoke/performance measurements, not pass/fail performance thr
 
 ### Current scope limits
 
-Not implemented: full time-of-impact CCD, arbitrary triangle meshes, convex hulls, general oriented rigid bodies with non-spherical inertia tensors, joints, articulated mechanisms, deformable materials, fluids, video decoding, neural reconstruction, or rendering.
+Not implemented: full time-of-impact CCD, arbitrary triangle meshes, convex hulls, dynamic oriented rigid bodies with non-spherical inertia tensors, moving/kinematic environment geometry, joints, articulated mechanisms, deformable materials, fluids, video decoding, neural reconstruction, or rendering.

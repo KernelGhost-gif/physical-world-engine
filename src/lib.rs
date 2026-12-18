@@ -3,8 +3,8 @@
 //! Deterministic, SI-unit primitives for a compact 3D physical simulation core.
 //!
 //! The core models positive-mass point particles, optional Newtonian pairwise
-//! gravity, spherical rigid-body spin and contact, static planes and AABBs, and a
-//! validated versioned scene-ingestion boundary. Rendering and video decoding
+//! gravity, spherical rigid-body spin and contact, static planes, AABBs and
+//! oriented boxes, and a validated versioned scene-ingestion boundary. Rendering and video decoding
 //! remain upstream/downstream systems and are not dependencies of this crate.
 
 mod broadphase;
@@ -18,11 +18,12 @@ mod world;
 
 pub use broadphase::{CandidatePair, CandidateTarget};
 pub use collider::{
-    Material, SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane,
+    Material, OrientedBox, SphereCollider, StaticAabb, StaticCollider, StaticColliderId,
+    StaticPlane,
 };
 pub use contact::ContactManifold;
 pub use error::SimulationError;
-pub use math::Vec3;
+pub use math::{Quaternion, Vec3};
 pub use particle::{BodyId, ParticleState};
 pub use scene::{
     CoordinateConvention, DynamicBodySpec, PairwiseGravitySpec, SceneDescriptor, SceneSpec,

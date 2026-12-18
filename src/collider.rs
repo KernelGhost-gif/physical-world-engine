@@ -1,4 +1,4 @@
-use crate::{SimulationError, Vec3};
+use crate::{Quaternion, SimulationError, Vec3};
 
 /// Coefficients describing translational contact behavior.
 ///
@@ -178,6 +178,85 @@ impl StaticAabb {
     }
 }
 
+/// Immovable oriented box in world coordinates.
+///
+/// Half-extents are measured along local XYZ axes. Orientation maps local
+/// vectors into world coordinates using a unit quaternion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OrientedBox {
+    /// World-space center in metres.
+    pub center: Vec3,
+    /// Positive local half-extents in metres.
+    pub half_extents: Vec3,
+    /// Unit local-to-world orientation.
+    pub orientation: Quaternion,
+    /// Contact material.
+    pub material: Material,
+}
+
+impl OrientedBox {
+    /// Creates a validated oriented box. The supplied quaternion is normalized.
+    pub fn new(
+        center: Vec3,
+        half_extents: Vec3,
+        orientation: Quaternion,
+        material: Material,
+    ) -> Result<Self, SimulationError> {
+        let oriented_box = Self {
+            center,
+            half_extents,
+            orientation: orientation.normalized()?,
+            material,
+        };
+        oriented_box.validate()?;
+        Ok(oriented_box)
+    }
+
+    /// Returns the enclosing world-space AABB used by the broad phase.
+    pub(crate) fn world_bounds(self) -> Result<(Vec3, Vec3), SimulationError> {
+        let x = self.orientation.rotate(Vec3::new(1.0, 0.0, 0.0));
+        let y = self.orientation.rotate(Vec3::new(0.0, 1.0, 0.0));
+        let z = self.orientation.rotate(Vec3::new(0.0, 0.0, 1.0));
+        let extents = Vec3::new(
+            x.x.abs() * self.half_extents.x
+                + y.x.abs() * self.half_extents.y
+                + z.x.abs() * self.half_extents.z,
+            x.y.abs() * self.half_extents.x
+                + y.y.abs() * self.half_extents.y
+                + z.y.abs() * self.half_extents.z,
+            x.z.abs() * self.half_extents.x
+                + y.z.abs() * self.half_extents.y
+                + z.z.abs() * self.half_extents.z,
+        );
+        let minimum = self.center - extents;
+        let maximum = self.center + extents;
+        if !x.is_finite() || !y.is_finite() || !z.is_finite()
+            || !extents.is_finite() || !minimum.is_finite() || !maximum.is_finite()
+        {
+            return Err(SimulationError::InvalidOrientedBoxBounds);
+        }
+        Ok((minimum, maximum))
+    }
+
+    /// Checks all geometry, orientation, and material invariants.
+    pub(crate) fn validate(self) -> Result<(), SimulationError> {
+        if !self.center.is_finite()
+            || !self.half_extents.is_finite()
+            || self.half_extents.x <= 0.0
+            || self.half_extents.y <= 0.0
+            || self.half_extents.z <= 0.0
+        {
+            return Err(SimulationError::InvalidOrientedBoxBounds);
+        }
+        if !self.orientation.is_normalized() {
+            return Err(SimulationError::InvalidOrientation);
+        }
+        self.material.validate()?;
+        self.world_bounds()?;
+        Ok(())
+    }
+}
+
 /// Static environment geometry supported by this increment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StaticCollider {
@@ -185,6 +264,8 @@ pub enum StaticCollider {
     Plane(StaticPlane),
     /// Finite axis-aligned box.
     Aabb(StaticAabb),
+    /// Finite oriented box.
+    OrientedBox(OrientedBox),
 }
 
 impl StaticCollider {
@@ -192,6 +273,7 @@ impl StaticCollider {
         match self {
             Self::Plane(plane) => plane.material,
             Self::Aabb(aabb) => aabb.material,
+            Self::OrientedBox(oriented_box) => oriented_box.material,
         }
     }
 
@@ -199,6 +281,7 @@ impl StaticCollider {
         match self {
             Self::Plane(plane) => plane.validate(),
             Self::Aabb(aabb) => aabb.validate(),
+            Self::OrientedBox(oriented_box) => oriented_box.validate(),
         }
     }
 }

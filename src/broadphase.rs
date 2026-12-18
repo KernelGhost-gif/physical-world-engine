@@ -103,13 +103,14 @@ fn dynamic_bounds(
     Ok((min, max))
 }
 
-fn static_bounds(collider: StaticCollider) -> (Vec3, Vec3) {
+fn static_bounds(collider: StaticCollider) -> Result<(Vec3, Vec3), SimulationError> {
     match collider {
-        StaticCollider::Plane(_) => (
+        StaticCollider::Plane(_) => Ok((
             Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
             Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
-        ),
-        StaticCollider::Aabb(aabb) => (aabb.min, aabb.max),
+        )),
+        StaticCollider::Aabb(aabb) => Ok((aabb.min, aabb.max)),
+        StaticCollider::OrientedBox(oriented_box) => oriented_box.world_bounds(),
     }
 }
 
@@ -147,7 +148,7 @@ pub(crate) fn generate_candidates(
     }
 
     for (index, collider) in static_colliders.iter().copied().enumerate() {
-        let (min, max) = static_bounds(collider);
+        let (min, max) = static_bounds(collider)?;
         push_proxy(
             proxies,
             Proxy {
