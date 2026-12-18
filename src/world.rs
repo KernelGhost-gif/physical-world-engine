@@ -252,7 +252,7 @@ impl World {
             .particles
             .get_mut(body.index)
             .ok_or(SimulationError::InvalidBodyId)?;
-        if particle.configured_inertia_tensor()?.is_none() {
+        if particle.local_inertia_tensor.is_none() && particle.sphere_collider.is_none() {
             return Err(SimulationError::RotationalDynamicsRequiresSphereCollider);
         }
         particle.rotational_dynamics_enabled = true;
@@ -278,9 +278,14 @@ impl World {
             .particles
             .get_mut(body.index)
             .ok_or(SimulationError::InvalidBodyId)?;
-        particle
-            .configured_inertia_tensor()?
-            .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+        if particle.local_inertia_tensor.is_none() && particle.sphere_collider.is_none() {
+            return Err(SimulationError::RotationalDynamicsRequiresSphereCollider);
+        }
+        if torque_newton_metres != Vec3::ZERO {
+            particle
+                .configured_inertia_tensor()?
+                .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+        }
 
         let accumulated_torque = particle.accumulated_torque + torque_newton_metres;
         if !accumulated_torque.is_finite() {
@@ -308,9 +313,14 @@ impl World {
             .particles
             .get_mut(body.index)
             .ok_or(SimulationError::InvalidBodyId)?;
-        particle
-            .configured_inertia_tensor()?
-            .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+        if particle.local_inertia_tensor.is_none() && particle.sphere_collider.is_none() {
+            return Err(SimulationError::RotationalDynamicsRequiresSphereCollider);
+        }
+        if angular_velocity_radians_per_second != Vec3::ZERO {
+            particle
+                .configured_inertia_tensor()?
+                .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+        }
         particle.angular_velocity = angular_velocity_radians_per_second;
         particle.rotational_dynamics_enabled = true;
         Ok(())
@@ -1101,6 +1111,8 @@ impl World {
             self.next_states[index].velocity = next_velocity;
 
             let (next_angular_velocity, next_orientation) = if !particle.rotational_dynamics_enabled
+                || (particle.angular_velocity == Vec3::ZERO
+                    && particle.accumulated_torque == Vec3::ZERO)
             {
                 (particle.angular_velocity, particle.orientation)
             } else {

@@ -67,7 +67,13 @@ impl Particle {
         let Some(collider) = self.sphere_collider else {
             return Ok(None);
         };
-        let (moment, _) = sphere_inertia(self.state.mass_kg, collider.radius_m)?;
+        // Only the moment itself is needed to construct the tensor. Its
+        // reciprocal may overflow for extremely small bodies; that should
+        // fail only when a nonzero angular response actually needs it.
+        let moment = 0.4 * self.state.mass_kg * collider.radius_m * collider.radius_m;
+        if !moment.is_finite() || moment <= 0.0 {
+            return Err(SimulationError::StateOverflow);
+        }
         Ok(Some(InertiaTensor::diagonal(moment, moment, moment)?))
     }
 

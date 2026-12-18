@@ -55,9 +55,14 @@ impl InertiaTensor {
             return Err(SimulationError::InvalidInertiaTensor);
         }
 
-        let leading_minor = self.xx * self.yy - self.xy * self.xy;
-        let determinant = self.determinant();
-        if self.xx <= 0.0
+        let scale = self.scale();
+        if scale <= 0.0 || !scale.is_finite() {
+            return Err(SimulationError::InvalidInertiaTensor);
+        }
+        let [xx, yy, zz, xy, xz, yz] = self.scaled_components(scale);
+        let leading_minor = xx * yy - xy * xy;
+        let determinant = Self::determinant_components(xx, yy, zz, xy, xz, yz);
+        if xx <= 0.0
             || !leading_minor.is_finite()
             || leading_minor <= 0.0
             || !determinant.is_finite()
@@ -85,19 +90,28 @@ impl InertiaTensor {
             return Err(SimulationError::StateOverflow);
         }
 
-        let determinant = self.determinant();
-        let a = self.xx;
-        let b = self.xy;
-        let c = self.xz;
-        let d = self.yy;
-        let e = self.yz;
-        let f = self.zz;
+        if vector == Vec3::ZERO {
+            return Ok(Vec3::ZERO);
+        }
+        let scale = self.scale();
+        let [a, d, f, b, c, e] = self.scaled_components(scale);
+        let determinant = Self::determinant_components(a, d, f, b, c, e);
+        let scaled_vector = vector / scale;
+        if !scaled_vector.is_finite() {
+            return Err(SimulationError::StateOverflow);
+        }
         let result = Vec3::new(
-            ((d * f - e * e) * vector.x + (c * e - b * f) * vector.y + (b * e - c * d) * vector.z)
+            ((d * f - e * e) * scaled_vector.x
+                + (c * e - b * f) * scaled_vector.y
+                + (b * e - c * d) * scaled_vector.z)
                 / determinant,
-            ((c * e - b * f) * vector.x + (a * f - c * c) * vector.y + (b * c - a * e) * vector.z)
+            ((c * e - b * f) * scaled_vector.x
+                + (a * f - c * c) * scaled_vector.y
+                + (b * c - a * e) * scaled_vector.z)
                 / determinant,
-            ((b * e - c * d) * vector.x + (b * c - a * e) * vector.y + (a * d - b * b) * vector.z)
+            ((b * e - c * d) * scaled_vector.x
+                + (b * c - a * e) * scaled_vector.y
+                + (a * d - b * b) * scaled_vector.z)
                 / determinant,
         );
         if !result.is_finite() {
@@ -122,9 +136,37 @@ impl InertiaTensor {
         Ok(world_result)
     }
 
-    fn determinant(self) -> f64 {
-        self.xx * (self.yy * self.zz - self.yz * self.yz)
-            - self.xy * (self.xy * self.zz - self.xz * self.yz)
-            + self.xz * (self.xy * self.yz - self.xz * self.yy)
+    fn scale(self) -> f64 {
+        self.xx
+            .abs()
+            .max(self.yy.abs())
+            .max(self.zz.abs())
+            .max(self.xy.abs())
+            .max(self.xz.abs())
+            .max(self.yz.abs())
+    }
+
+    fn scaled_components(self, scale: f64) -> [f64; 6] {
+        [
+            self.xx / scale,
+            self.yy / scale,
+            self.zz / scale,
+            self.xy / scale,
+            self.xz / scale,
+            self.yz / scale,
+        ]
+    }
+
+    fn determinant_components(
+        xx: f64,
+        yy: f64,
+        zz: f64,
+        xy: f64,
+        xz: f64,
+        yz: f64,
+    ) -> f64 {
+        xx * (yy * zz - yz * yz)
+            - xy * (xy * zz - xz * yz)
+            + xz * (xy * yz - xz * yy)
     }
 }
