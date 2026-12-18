@@ -18,7 +18,7 @@ A deterministic, dependency-free Rust 2021 library using SI units and f64 physic
 
 ### Contact model
 
-The first terrestrial contact model is translational-only. It does not model angular velocity, rotational inertia, spin friction, rolling resistance, or torque.
+The first terrestrial contact model is translational-only. It does not model angular velocity, rotational inertia, spin friction, rolling resistance, or torque. Adaptive collision substepping is bounded to 256 accepted substeps per public fixed step and 16 retries per candidate substep; exceeding either limit returns CollisionSubstepLimitExceeded without committing the outer step.
 
 The deterministic broad phase uses Sweep-and-Prune on X, then checks Y and Z overlap. Sphere proxy bounds are expanded by radius plus the 1 mm contact slop and swept between current and candidate positions. Static planes are always candidates; static AABBs use their exact bounds. Candidate pairs are canonicalized by world-local insertion IDs. Static-static pairs are ignored.
 
@@ -42,7 +42,7 @@ The \`SceneSpec\` type is the dependency-free versioned boundary between a video
 - Candidate pairs and contacts are processed in canonical insertion-derived order.
 - Repeated runs with identical inputs and the same executable produce identical trajectories. Cross-platform bitwise identity is not promised.
 
-The SAP broad phase is conservative for endpoint overlap. Each proxy spans the current and candidate sphere centers, expanded by radius and contact slop; this is an endpoint-chord bound, not a full swept-volume or time-of-impact test. Under acceleration, the true trajectory can leave that bound between endpoints, and the current narrow phase resolves endpoint manifolds only. Fast bodies can still tunnel through thin finite geometry; trajectory bounds, time-of-impact CCD, and substepping are planned separately.
+The SAP broad phase spans the current and candidate sphere centers, expanded by radius and contact slop. The integrator also adaptively subdivides each public fixed step: it limits the estimated path length of every collidable body to half the smallest sphere radius, checks the candidate endpoint speed, and retries a candidate at half duration when that bound is exceeded. The bound is recomputed after every accepted substep, including after contact impulses. This substantially reduces tunnelling through planes and thin finite geometry for the supported sphere colliders. It is not an exact time-of-impact solver: acceleration between endpoints is not analytically bounded, and curved trajectories or workloads requiring more than 256 accepted substeps can still exceed this discrete method.
 
 The contact solver is translational. The first version has no angular effective mass. Restitution and friction impulses are velocity-level; split positional correction does not directly alter velocity. As with other discrete-time solvers, total mechanical energy is not guaranteed to be monotonic in every externally driven or position-projected scene. Isolated collision tests verify dissipative or elastic impulse behavior within floating-point tolerance.
 

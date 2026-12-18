@@ -28,4 +28,4 @@ pub use scene::{
     CoordinateConvention, DynamicBodySpec, PairwiseGravitySpec, SceneDescriptor, SceneSpec,
     StaticColliderSpec, SCENE_SCHEMA_VERSION,
 };
-pub use world::{World, DEFAULT_CONTACT_PAIR_CAPACITY};
+pub use world::{World, DEFAULT_CONTACT_PAIR_CAPACITY, MAX_COLLISION_SUBSTEPS};
