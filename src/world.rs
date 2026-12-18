@@ -7,7 +7,7 @@ use crate::{
     },
     contact::{build_contacts, solve_contacts, ContactConstraint, ContactManifold},
     error::SimulationError,
-    particle::{NextState, Particle},
+    particle::{sphere_inertia, NextState, Particle},
     scene::{CoordinateConvention, SceneSpec, StaticColliderSpec, SCENE_SCHEMA_VERSION},
     BodyId, InertiaTensor, ParticleState, Quaternion, Vec3,
 };

@@ -496,7 +496,7 @@ pub(crate) fn build_contacts(
                         position_a,
                     )?,
                 };
-                (manifold, static_collider.material(), 0.0, 0.0)
+                (manifold, static_collider.material(), 0.0, None)
             }
         };
 
