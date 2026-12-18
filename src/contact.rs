@@ -522,6 +522,9 @@ fn apply_impulse(
     let delta_velocity_a = impulse_on_a * contact.inverse_mass_a;
     let delta_angular_velocity_a = if contact.inverse_inertia_a > 0.0 {
         let arm_a = contact.manifold.contact_point - state_a.position;
+        if !arm_a.is_finite() {
+            return Err(SimulationError::StateOverflow);
+        }
         arm_a.cross(impulse_on_a) * contact.inverse_inertia_a
     } else {
         Vec3::ZERO
@@ -534,8 +537,7 @@ fn apply_impulse(
     let next_velocity_a = state_a.velocity + delta_velocity_a;
     let next_angular_velocity_a = state_a.angular_velocity + delta_angular_velocity_a;
     let next_position_a = state_a.position + position_delta_a;
-    if !arm_a.is_finite()
-        || !delta_velocity_a.is_finite()
+    if !delta_velocity_a.is_finite()
         || !delta_angular_velocity_a.is_finite()
         || !position_delta_a.is_finite()
         || !next_velocity_a.is_finite()
@@ -554,6 +556,9 @@ fn apply_impulse(
             let delta_velocity_b = impulse_on_b * contact.inverse_mass_b;
             let delta_angular_velocity_b = if contact.inverse_inertia_b > 0.0 {
                 let arm_b = contact.manifold.contact_point - state_b.position;
+                if !arm_b.is_finite() {
+                    return Err(SimulationError::StateOverflow);
+                }
                 arm_b.cross(impulse_on_b) * contact.inverse_inertia_b
             } else {
                 Vec3::ZERO
@@ -566,8 +571,7 @@ fn apply_impulse(
             let next_velocity_b = state_b.velocity + delta_velocity_b;
             let next_angular_velocity_b = state_b.angular_velocity + delta_angular_velocity_b;
             let next_position_b = state_b.position + position_delta_b;
-            if !arm_b.is_finite()
-                || !delta_velocity_b.is_finite()
+            if !delta_velocity_b.is_finite()
                 || !delta_angular_velocity_b.is_finite()
                 || !position_delta_b.is_finite()
                 || !next_velocity_b.is_finite()
