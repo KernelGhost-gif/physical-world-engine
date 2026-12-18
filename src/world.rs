@@ -259,7 +259,9 @@ impl World {
         let collider = particle
             .sphere_collider
             .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
-        sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
+        if torque_newton_metres != Vec3::ZERO {
+            sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
+        }
 
         let accumulated_torque = particle.accumulated_torque + torque_newton_metres;
         if !accumulated_torque.is_finite() {
@@ -289,7 +291,9 @@ impl World {
         let collider = particle
             .sphere_collider
             .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
-        sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
+        if angular_velocity_radians_per_second != Vec3::ZERO {
+            sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
+        }
         particle.angular_velocity = angular_velocity_radians_per_second;
         Ok(())
     }
@@ -981,7 +985,9 @@ impl World {
             }
             self.next_states[index].velocity = next_velocity;
 
-            let next_angular_velocity = if let Some(collider) = particle.sphere_collider {
+            let next_angular_velocity = if particle.accumulated_torque == Vec3::ZERO {
+                particle.angular_velocity
+            } else if let Some(collider) = particle.sphere_collider {
                 let (_, inverse_inertia) =
                     sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
                 let angular_acceleration = particle.accumulated_torque * inverse_inertia;
