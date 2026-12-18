@@ -95,4 +95,4 @@ The benchmarks are smoke/performance measurements, not pass/fail performance thr
 
 ### Current scope limits
 
-Not implemented: full time-of-impact CCD, arbitrary triangle meshes, convex hulls, rigid-body rotation, joints, articulated mechanisms, deformable materials, fluids, video decoding, neural reconstruction, or rendering.
+Not implemented: full time-of-impact CCD, arbitrary triangle meshes, convex hulls, general oriented rigid bodies with non-spherical inertia tensors, joints, articulated mechanisms, deformable materials, fluids, video decoding, neural reconstruction, or rendering.

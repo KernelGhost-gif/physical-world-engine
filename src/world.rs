@@ -428,7 +428,6 @@ impl World {
             .particles
             .get(body.index)
             .ok_or(SimulationError::InvalidBodyId)?;
-        sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
         let was_collidable = particle.sphere_collider.is_some();
 
         self.ensure_contact_capacity_initialized()?;
@@ -580,7 +579,9 @@ impl World {
             let id = world.add_particle(body.position, body.velocity, body.mass_kg)?;
             if let Some(collider) = body.collider {
                 world.add_sphere_collider(id, collider)?;
-                world.set_angular_velocity(id, body.angular_velocity)?;
+                if body.angular_velocity != Vec3::ZERO {
+                    world.set_angular_velocity(id, body.angular_velocity)?;
+                }
             } else if body.angular_velocity != Vec3::ZERO {
                 return Err(SimulationError::RotationalDynamicsRequiresSphereCollider);
             }
@@ -617,8 +618,12 @@ impl World {
             let linear_momentum = state.velocity * state.mass_kg;
             let orbital = state.position.cross(linear_momentum);
             let spin = if let Some(collider) = particle.sphere_collider {
-                let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
-                particle.angular_velocity * moment
+                if particle.angular_velocity == Vec3::ZERO {
+                    Vec3::ZERO
+                } else {
+                    let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
+                    particle.angular_velocity * moment
+                }
             } else {
                 Vec3::ZERO
             };
@@ -654,9 +659,13 @@ impl World {
             let external_potential =
                 -state.mass_kg * self.gravity_meters_per_second_squared.dot(state.position);
             let rotational_energy = if let Some(collider) = particle.sphere_collider {
-                let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
-                let angular_speed = particle.angular_velocity.length();
-                0.5 * moment * angular_speed * angular_speed
+                if particle.angular_velocity == Vec3::ZERO {
+                    0.0
+                } else {
+                    let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
+                    let angular_speed = particle.angular_velocity.length();
+                    0.5 * moment * angular_speed * angular_speed
+                }
             } else {
                 0.0
             };

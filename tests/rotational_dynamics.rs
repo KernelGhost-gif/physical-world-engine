@@ -150,3 +150,37 @@ fn scene_schema_v2_preserves_initial_spherical_spin() {
     assert_eq!(world.angular_velocity(first_body), Some(expected));
     assert!(world.body_id(1).is_none());
 }
+
+#[test]
+fn zero_spin_tiny_spheres_remain_valid_for_setup_and_diagnostics() {
+    let mut world = World::new(0.01, Vec3::ZERO).unwrap();
+    let body = world.add_particle(Vec3::ZERO, Vec3::ZERO, 1.0e-309).unwrap();
+    world
+        .add_sphere_collider(
+            body,
+            SphereCollider::new(0.5, material(0.0, 0.0, 0.0)).unwrap(),
+        )
+        .unwrap();
+
+    assert_eq!(world.angular_velocity(body), Some(Vec3::ZERO));
+    assert_eq!(world.total_angular_momentum_kg_m2_per_s().unwrap(), Vec3::ZERO);
+    assert_eq!(world.total_energy_joules().unwrap(), 0.0);
+    world.step_fixed().unwrap();
+    assert_eq!(world.step_index(), 1);
+}
+
+#[test]
+fn scene_ingestion_does_not_require_representable_inertia_for_zero_spin() {
+    let mut scene = SceneSpec::new(0.01, Vec3::ZERO);
+    scene.bodies.push(DynamicBodySpec {
+        mass_kg: 1.0e-309,
+        position: Vec3::ZERO,
+        velocity: Vec3::ZERO,
+        angular_velocity: Vec3::ZERO,
+        collider: Some(SphereCollider::new(0.5, material(0.0, 0.0, 0.0)).unwrap()),
+    });
+
+    let world = World::from_scene(&scene).unwrap();
+    assert_eq!(world.len(), 1);
+    assert_eq!(world.total_energy_joules().unwrap(), 0.0);
+}
