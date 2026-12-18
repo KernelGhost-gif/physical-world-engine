@@ -3,7 +3,7 @@
 //! Deterministic, SI-unit primitives for a compact 3D physical simulation core.
 //!
 //! The core models positive-mass point particles, optional Newtonian pairwise
-//! gravity, translational spherical contact, static planes and AABBs, and a
+//! gravity, spherical rigid-body spin and contact, static planes and AABBs, and a
 //! validated versioned scene-ingestion boundary. Rendering and video decoding
 //! remain upstream/downstream systems and are not dependencies of this crate.
 
