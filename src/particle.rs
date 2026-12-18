@@ -56,10 +56,7 @@ impl Particle {
 /// spherical colliders. Both values must be representable as positive finite
 /// f64 values so integration and contact effective-mass calculations remain
 /// well-defined.
-pub(crate) fn sphere_inertia(
-    mass_kg: f64,
-    radius_m: f64,
-) -> Result<(f64, f64), SimulationError> {
+pub(crate) fn sphere_inertia(mass_kg: f64, radius_m: f64) -> Result<(f64, f64), SimulationError> {
     let moment = 0.4 * mass_kg * radius_m * radius_m;
     if !moment.is_finite() || moment <= 0.0 {
         return Err(SimulationError::StateOverflow);

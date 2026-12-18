@@ -297,8 +297,7 @@ fn effective_inverse_mass(
         .ok_or(SimulationError::InvalidBodyId)?;
     let arm_a = contact.manifold.contact_point - state_a.position;
     let angular_axis_a = arm_a.cross(direction);
-    let rotational_a =
-        contact.inverse_inertia_a * angular_axis_a.length_squared();
+    let rotational_a = contact.inverse_inertia_a * angular_axis_a.length_squared();
 
     let (inverse_mass_b, rotational_b) = match contact.manifold.other {
         CandidateTarget::Body(body_b) => {
@@ -315,10 +314,8 @@ fn effective_inverse_mass(
         CandidateTarget::Static(_) => (0.0, 0.0),
     };
 
-    let inverse_effective_mass = contact.inverse_mass_a
-        + inverse_mass_b
-        + rotational_a
-        + rotational_b;
+    let inverse_effective_mass =
+        contact.inverse_mass_a + inverse_mass_b + rotational_a + rotational_b;
     if !arm_a.is_finite()
         || !angular_axis_a.is_finite()
         || !rotational_a.is_finite()
@@ -388,12 +385,7 @@ pub(crate) fn build_contacts(
                 if !inverse_mass.is_finite() {
                     return Err(SimulationError::StateOverflow);
                 }
-                (
-                    manifold,
-                    sphere_b.material,
-                    inverse_mass,
-                    inverse_inertia,
-                )
+                (manifold, sphere_b.material, inverse_mass, inverse_inertia)
             }
             CandidateTarget::Static(static_id) => {
                 if static_id.world_id != world_id {
@@ -432,18 +424,13 @@ pub(crate) fn build_contacts(
         let (restitution, static_friction, dynamic_friction) =
             combined_material(sphere_a.material, material_b)?;
         let inverse_mass_a = 1.0 / particle_a.state.mass_kg;
-        let (_, inverse_inertia_a) =
-            sphere_inertia(particle_a.state.mass_kg, sphere_a.radius_m)?;
+        let (_, inverse_inertia_a) = sphere_inertia(particle_a.state.mass_kg, sphere_a.radius_m)?;
         if !inverse_mass_a.is_finite() {
             return Err(SimulationError::StateOverflow);
         }
 
-        let (velocity_a, velocity_b) = candidate_velocity(
-            pair.body,
-            pair.target,
-            manifold.contact_point,
-            next_states,
-        )?;
+        let (velocity_a, velocity_b) =
+            candidate_velocity(pair.body, pair.target, manifold.contact_point, next_states)?;
         let initial_normal_velocity = (velocity_a - velocity_b).dot(manifold.normal);
         if !initial_normal_velocity.is_finite() {
             return Err(SimulationError::StateOverflow);
@@ -502,8 +489,7 @@ fn apply_impulse(
         .ok_or(SimulationError::InvalidBodyId)?;
     let arm_a = contact.manifold.contact_point - state_a.position;
     let delta_velocity_a = impulse_on_a * contact.inverse_mass_a;
-    let delta_angular_velocity_a =
-        arm_a.cross(impulse_on_a) * contact.inverse_inertia_a;
+    let delta_angular_velocity_a = arm_a.cross(impulse_on_a) * contact.inverse_inertia_a;
     let position_delta_a = if adjust_tangential_position {
         delta_velocity_a * half_dt
     } else {
@@ -531,8 +517,7 @@ fn apply_impulse(
             let arm_b = contact.manifold.contact_point - state_b.position;
             let impulse_on_b = -impulse_on_a;
             let delta_velocity_b = impulse_on_b * contact.inverse_mass_b;
-            let delta_angular_velocity_b =
-                arm_b.cross(impulse_on_b) * contact.inverse_inertia_b;
+            let delta_angular_velocity_b = arm_b.cross(impulse_on_b) * contact.inverse_inertia_b;
             let position_delta_b = if adjust_tangential_position {
                 delta_velocity_b * half_dt
             } else {
@@ -605,8 +590,8 @@ pub(crate) fn solve_contacts(
             }
 
             // Project the accumulated normal impulse onto the nonnegative ray.
-            let delta_normal = (contact.target_normal_velocity - normal_velocity)
-                / inverse_effective_normal;
+            let delta_normal =
+                (contact.target_normal_velocity - normal_velocity) / inverse_effective_normal;
             let next_normal_impulse = (contact.accumulated_normal_impulse + delta_normal).max(0.0);
             if !next_normal_impulse.is_finite() {
                 return Err(SimulationError::StateOverflow);

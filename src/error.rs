@@ -88,9 +88,7 @@ impl fmt::Display for SimulationError {
             Self::NonFiniteVelocity => "particle velocity must contain only finite values",
             Self::NonFiniteForce => "applied force must contain only finite values",
             Self::NonFiniteTorque => "applied torque must contain only finite values",
-            Self::NonFiniteAngularVelocity => {
-                "angular velocity must contain only finite values"
-            }
+            Self::NonFiniteAngularVelocity => "angular velocity must contain only finite values",
             Self::InvalidBodyId => "body identifier does not exist in this world",
             Self::InvalidStaticColliderId => {
                 "static collider identifier does not exist in this world"

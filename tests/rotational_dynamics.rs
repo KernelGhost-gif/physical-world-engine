@@ -9,11 +9,12 @@ fn material(restitution: f64, static_friction: f64, dynamic_friction: f64) -> Ma
 #[test]
 fn applied_torque_updates_spin_and_angular_momentum() {
     let mut world = World::new(0.01, Vec3::ZERO).unwrap();
-    let body = world
-        .add_particle(Vec3::ZERO, Vec3::ZERO, 2.0)
-        .unwrap();
+    let body = world.add_particle(Vec3::ZERO, Vec3::ZERO, 2.0).unwrap();
     world
-        .add_sphere_collider(body, SphereCollider::new(0.5, material(0.0, 0.0, 0.0)).unwrap())
+        .add_sphere_collider(
+            body,
+            SphereCollider::new(0.5, material(0.0, 0.0, 0.0)).unwrap(),
+        )
         .unwrap();
 
     world.apply_torque(body, Vec3::new(0.0, 0.0, 1.0)).unwrap();
@@ -49,10 +50,17 @@ fn torque_accumulates_and_point_masses_reject_rotation() {
 
     let sphere = world.add_particle(Vec3::ZERO, Vec3::ZERO, 1.0).unwrap();
     world
-        .add_sphere_collider(sphere, SphereCollider::new(0.5, material(0.0, 0.0, 0.0)).unwrap())
+        .add_sphere_collider(
+            sphere,
+            SphereCollider::new(0.5, material(0.0, 0.0, 0.0)).unwrap(),
+        )
         .unwrap();
-    world.apply_torque(sphere, Vec3::new(0.0, 0.0, 0.5)).unwrap();
-    world.apply_torque(sphere, Vec3::new(0.0, 0.0, 0.5)).unwrap();
+    world
+        .apply_torque(sphere, Vec3::new(0.0, 0.0, 0.5))
+        .unwrap();
+    world
+        .apply_torque(sphere, Vec3::new(0.0, 0.0, 0.5))
+        .unwrap();
     world.step_fixed().unwrap();
 
     // I = 0.1 kg m^2, so alpha = 10 rad/s^2 and delta-omega = 0.1 rad/s.
@@ -64,17 +72,11 @@ fn sliding_sphere_receives_spin_from_friction_and_reaches_rolling_contact() {
     let surface = material(0.0, 0.8, 0.5);
     let mut world = World::new(1.0 / 240.0, Vec3::new(0.0, -9.81, 0.0)).unwrap();
     world
-        .add_static_plane(
-            StaticPlane::new(Vec3::new(0.0, 1.0, 0.0), 0.0, surface).unwrap(),
-        )
+        .add_static_plane(StaticPlane::new(Vec3::new(0.0, 1.0, 0.0), 0.0, surface).unwrap())
         .unwrap();
 
     let body = world
-        .add_particle(
-            Vec3::new(0.0, 0.5, 0.0),
-            Vec3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
+        .add_particle(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, 0.0, 0.0), 1.0)
         .unwrap();
     world
         .add_sphere_collider(body, SphereCollider::new(0.5, surface).unwrap())
@@ -154,7 +156,9 @@ fn scene_schema_v2_preserves_initial_spherical_spin() {
 #[test]
 fn zero_spin_tiny_spheres_remain_valid_for_setup_and_diagnostics() {
     let mut world = World::new(0.01, Vec3::ZERO).unwrap();
-    let body = world.add_particle(Vec3::ZERO, Vec3::ZERO, 1.0e-309).unwrap();
+    let body = world
+        .add_particle(Vec3::ZERO, Vec3::ZERO, 1.0e-309)
+        .unwrap();
     world
         .add_sphere_collider(
             body,
@@ -163,7 +167,10 @@ fn zero_spin_tiny_spheres_remain_valid_for_setup_and_diagnostics() {
         .unwrap();
 
     assert_eq!(world.angular_velocity(body), Some(Vec3::ZERO));
-    assert_eq!(world.total_angular_momentum_kg_m2_per_s().unwrap(), Vec3::ZERO);
+    assert_eq!(
+        world.total_angular_momentum_kg_m2_per_s().unwrap(),
+        Vec3::ZERO
+    );
     assert_eq!(world.total_energy_joules().unwrap(), 0.0);
     world.step_fixed().unwrap();
     assert_eq!(world.step_index(), 1);
