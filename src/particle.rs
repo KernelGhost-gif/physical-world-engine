@@ -72,9 +72,7 @@ impl Particle {
     }
 
     /// Returns the configured inertia only when rotational dynamics are enabled.
-    pub(crate) fn effective_inertia_tensor(
-        self,
-    ) -> Result<Option<InertiaTensor>, SimulationError> {
+    pub(crate) fn effective_inertia_tensor(self) -> Result<Option<InertiaTensor>, SimulationError> {
         if self.rotational_dynamics_enabled {
             self.configured_inertia_tensor()
         } else {

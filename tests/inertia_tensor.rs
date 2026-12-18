@@ -84,9 +84,7 @@ fn tensor_aware_contact_transfers_tangent_impulse_into_spin() {
         .set_local_inertia_tensor(body, InertiaTensor::diagonal(1.0, 2.0, 4.0).unwrap())
         .unwrap();
     world
-        .add_static_plane(
-            StaticPlane::new(Vec3::new(0.0, 1.0, 0.0), 0.0, material()).unwrap(),
-        )
+        .add_static_plane(StaticPlane::new(Vec3::new(0.0, 1.0, 0.0), 0.0, material()).unwrap())
         .unwrap();
 
     world.step_fixed().unwrap();

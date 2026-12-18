@@ -93,17 +93,11 @@ impl InertiaTensor {
         let e = self.yz;
         let f = self.zz;
         let result = Vec3::new(
-            ((d * f - e * e) * vector.x
-                + (c * e - b * f) * vector.y
-                + (b * e - c * d) * vector.z)
+            ((d * f - e * e) * vector.x + (c * e - b * f) * vector.y + (b * e - c * d) * vector.z)
                 / determinant,
-            ((c * e - b * f) * vector.x
-                + (a * f - c * c) * vector.y
-                + (b * c - a * e) * vector.z)
+            ((c * e - b * f) * vector.x + (a * f - c * c) * vector.y + (b * c - a * e) * vector.z)
                 / determinant,
-            ((b * e - c * d) * vector.x
-                + (b * c - a * e) * vector.y
-                + (a * d - b * b) * vector.z)
+            ((b * e - c * d) * vector.x + (b * c - a * e) * vector.y + (a * d - b * b) * vector.z)
                 / determinant,
         );
         if !result.is_finite() {

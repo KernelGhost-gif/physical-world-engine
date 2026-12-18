@@ -778,8 +778,9 @@ impl World {
                 let inertia = particle
                     .effective_inertia_tensor()?
                     .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
-                let local_angular_velocity =
-                    particle.orientation.inverse_rotate(particle.angular_velocity);
+                let local_angular_velocity = particle
+                    .orientation
+                    .inverse_rotate(particle.angular_velocity);
                 let angular_momentum = inertia.multiply(local_angular_velocity);
                 0.5 * local_angular_velocity.dot(angular_momentum)
             } else {
@@ -1099,45 +1100,43 @@ impl World {
             }
             self.next_states[index].velocity = next_velocity;
 
-            let (next_angular_velocity, next_orientation) =
-                if !particle.rotational_dynamics_enabled {
-                    (particle.angular_velocity, particle.orientation)
-                } else {
-                    let inertia = particle
-                        .configured_inertia_tensor()?
-                        .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
-                    let local_angular_velocity =
-                        particle.orientation.inverse_rotate(particle.angular_velocity);
-                    let local_torque =
-                        particle.orientation.inverse_rotate(particle.accumulated_torque);
-                    let angular_momentum = inertia.multiply(local_angular_velocity);
-                    let gyroscopic_torque = local_angular_velocity.cross(angular_momentum);
-                    let local_angular_acceleration =
-                        inertia.inverse_multiply(local_torque - gyroscopic_torque)?;
-                    let angular_acceleration =
-                        particle.orientation.rotate(local_angular_acceleration);
-                    let next_angular_velocity =
-                        particle.angular_velocity + angular_acceleration * substep_seconds;
-                    let midpoint_angular_velocity =
-                        Self::average_vectors(particle.angular_velocity, next_angular_velocity);
-                    let next_orientation = particle
-                        .orientation
-                        .integrate_world_angular_velocity(
-                            midpoint_angular_velocity,
-                            substep_seconds,
-                        )?;
-                    if !local_angular_velocity.is_finite()
-                        || !local_torque.is_finite()
-                        || !angular_momentum.is_finite()
-                        || !gyroscopic_torque.is_finite()
-                        || !local_angular_acceleration.is_finite()
-                        || !angular_acceleration.is_finite()
-                        || !next_angular_velocity.is_finite()
-                    {
-                        return Err(SimulationError::StateOverflow);
-                    }
-                    (next_angular_velocity, next_orientation)
-                };
+            let (next_angular_velocity, next_orientation) = if !particle.rotational_dynamics_enabled
+            {
+                (particle.angular_velocity, particle.orientation)
+            } else {
+                let inertia = particle
+                    .configured_inertia_tensor()?
+                    .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+                let local_angular_velocity = particle
+                    .orientation
+                    .inverse_rotate(particle.angular_velocity);
+                let local_torque = particle
+                    .orientation
+                    .inverse_rotate(particle.accumulated_torque);
+                let angular_momentum = inertia.multiply(local_angular_velocity);
+                let gyroscopic_torque = local_angular_velocity.cross(angular_momentum);
+                let local_angular_acceleration =
+                    inertia.inverse_multiply(local_torque - gyroscopic_torque)?;
+                let angular_acceleration = particle.orientation.rotate(local_angular_acceleration);
+                let next_angular_velocity =
+                    particle.angular_velocity + angular_acceleration * substep_seconds;
+                let midpoint_angular_velocity =
+                    Self::average_vectors(particle.angular_velocity, next_angular_velocity);
+                let next_orientation = particle
+                    .orientation
+                    .integrate_world_angular_velocity(midpoint_angular_velocity, substep_seconds)?;
+                if !local_angular_velocity.is_finite()
+                    || !local_torque.is_finite()
+                    || !angular_momentum.is_finite()
+                    || !gyroscopic_torque.is_finite()
+                    || !local_angular_acceleration.is_finite()
+                    || !angular_acceleration.is_finite()
+                    || !next_angular_velocity.is_finite()
+                {
+                    return Err(SimulationError::StateOverflow);
+                }
+                (next_angular_velocity, next_orientation)
+            };
             if !next_angular_velocity.is_finite() || !next_orientation.is_normalized() {
                 return Err(SimulationError::StateOverflow);
             }
