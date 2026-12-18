@@ -157,16 +157,7 @@ impl InertiaTensor {
         ]
     }
 
-    fn determinant_components(
-        xx: f64,
-        yy: f64,
-        zz: f64,
-        xy: f64,
-        xz: f64,
-        yz: f64,
-    ) -> f64 {
-        xx * (yy * zz - yz * yz)
-            - xy * (xy * zz - xz * yz)
-            + xz * (xy * yz - xz * yy)
+    fn determinant_components(xx: f64, yy: f64, zz: f64, xy: f64, xz: f64, yz: f64) -> f64 {
+        xx * (yy * zz - yz * yz) - xy * (xy * zz - xz * yz) + xz * (xy * yz - xz * yy)
     }
 }
