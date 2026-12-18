@@ -1,7 +1,6 @@
 use crate::{
     collider::{Material, SphereCollider},
-    Quaternion,
-    Vec3,
+    Quaternion, Vec3,
 };
 
 /// Current version of the video-reconstruction to physics handoff schema.

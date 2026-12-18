@@ -177,11 +177,21 @@ impl Quaternion {
         if !self.is_finite() {
             return Err(crate::SimulationError::InvalidOrientation);
         }
-        let scale = self.w.abs().max(self.x.abs()).max(self.y.abs()).max(self.z.abs());
+        let scale = self
+            .w
+            .abs()
+            .max(self.x.abs())
+            .max(self.y.abs())
+            .max(self.z.abs());
         if !scale.is_finite() || scale <= 0.0 {
             return Err(crate::SimulationError::InvalidOrientation);
         }
-        let scaled = Self::new(self.w / scale, self.x / scale, self.y / scale, self.z / scale);
+        let scaled = Self::new(
+            self.w / scale,
+            self.x / scale,
+            self.y / scale,
+            self.z / scale,
+        );
         let length = scaled.w.hypot(scaled.x).hypot(scaled.y).hypot(scaled.z);
         if !length.is_finite() || length <= 0.0 {
             return Err(crate::SimulationError::InvalidOrientation);
@@ -206,7 +216,12 @@ impl Quaternion {
         if !self.is_finite() {
             return false;
         }
-        let scale = self.w.abs().max(self.x.abs()).max(self.y.abs()).max(self.z.abs());
+        let scale = self
+            .w
+            .abs()
+            .max(self.x.abs())
+            .max(self.y.abs())
+            .max(self.z.abs());
         if scale <= 0.0 {
             return false;
         }

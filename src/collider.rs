@@ -230,8 +230,12 @@ impl OrientedBox {
         );
         let minimum = self.center - extents;
         let maximum = self.center + extents;
-        if !x.is_finite() || !y.is_finite() || !z.is_finite()
-            || !extents.is_finite() || !minimum.is_finite() || !maximum.is_finite()
+        if !x.is_finite()
+            || !y.is_finite()
+            || !z.is_finite()
+            || !extents.is_finite()
+            || !minimum.is_finite()
+            || !maximum.is_finite()
         {
             return Err(SimulationError::InvalidOrientedBoxBounds);
         }

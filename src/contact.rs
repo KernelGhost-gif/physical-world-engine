@@ -262,7 +262,8 @@ fn sphere_oriented_box_manifold(
         -oriented_box.half_extents,
         oriented_box.half_extents,
         center_local,
-    )? else {
+    )?
+    else {
         return Ok(None);
     };
 

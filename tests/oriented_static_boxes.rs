@@ -1,6 +1,6 @@
 use physical_world_engine::{
-    CandidateTarget, Material, OrientedBox, Quaternion, SceneSpec, SimulationError,
-    SphereCollider, StaticAabb, StaticCollider, StaticColliderSpec, Vec3, World,
+    CandidateTarget, Material, OrientedBox, Quaternion, SceneSpec, SimulationError, SphereCollider,
+    StaticAabb, StaticCollider, StaticColliderSpec, Vec3, World,
 };
 
 fn material() -> Material {
@@ -18,11 +18,9 @@ fn sphere_world(position: Vec3) -> (World, physical_world_engine::BodyId) {
 
 #[test]
 fn quaternion_axis_angle_rotation_and_inverse_are_consistent() {
-    let orientation = Quaternion::from_axis_angle(
-        Vec3::new(0.0, 0.0, 4.0),
-        core::f64::consts::FRAC_PI_2,
-    )
-    .unwrap();
+    let orientation =
+        Quaternion::from_axis_angle(Vec3::new(0.0, 0.0, 4.0), core::f64::consts::FRAC_PI_2)
+            .unwrap();
     let rotated = orientation.rotate(Vec3::new(1.0, 0.0, 0.0));
     assert!(rotated.x.abs() < 1.0e-12);
     assert!((rotated.y - 1.0).abs() < 1.0e-12);
@@ -82,11 +80,9 @@ fn quaternion_and_oriented_box_validation_reject_invalid_geometry() {
 
 #[test]
 fn oriented_box_rotates_sphere_contact_manifold_back_to_world_space() {
-    let orientation = Quaternion::from_axis_angle(
-        Vec3::new(0.0, 0.0, 1.0),
-        core::f64::consts::FRAC_PI_4,
-    )
-    .unwrap();
+    let orientation =
+        Quaternion::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), core::f64::consts::FRAC_PI_4)
+            .unwrap();
     let expected_normal = orientation.rotate(Vec3::new(0.0, 1.0, 0.0));
     let sphere_center = expected_normal * (0.1 + 0.5 - 0.005);
     let (mut world, body) = sphere_world(sphere_center);
@@ -116,11 +112,9 @@ fn oriented_box_rotates_sphere_contact_manifold_back_to_world_space() {
 
 #[test]
 fn oriented_box_broadphase_bounds_enclose_rotated_faces() {
-    let orientation = Quaternion::from_axis_angle(
-        Vec3::new(0.0, 1.0, 0.0),
-        core::f64::consts::FRAC_PI_4,
-    )
-    .unwrap();
+    let orientation =
+        Quaternion::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), core::f64::consts::FRAC_PI_4)
+            .unwrap();
     let oriented_box = OrientedBox::new(
         Vec3::new(2.0, 0.0, -1.0),
         Vec3::new(1.0, 0.1, 0.2),
@@ -134,9 +128,9 @@ fn oriented_box_broadphase_bounds_enclose_rotated_faces() {
     let box_id = world.add_static_oriented_box(oriented_box).unwrap();
 
     let candidates = world.broad_phase_candidates().unwrap();
-    assert!(candidates.iter().any(|pair| {
-        pair.body == body && pair.target == CandidateTarget::Static(box_id)
-    }));
+    assert!(candidates
+        .iter()
+        .any(|pair| { pair.body == body && pair.target == CandidateTarget::Static(box_id) }));
 }
 
 #[test]
@@ -149,12 +143,7 @@ fn identity_oriented_box_matches_equivalent_aabb_contact() {
 
     aabb_world
         .add_static_aabb(
-            StaticAabb::new(
-                center - half_extents,
-                center + half_extents,
-                material(),
-            )
-            .unwrap(),
+            StaticAabb::new(center - half_extents, center + half_extents, material()).unwrap(),
         )
         .unwrap();
     obb_world
@@ -178,15 +167,16 @@ fn identity_oriented_box_matches_equivalent_aabb_contact() {
 
 #[test]
 fn scene_schema_v3_ingests_oriented_static_geometry() {
-    let orientation =
-        Quaternion::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 0.25).unwrap();
+    let orientation = Quaternion::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 0.25).unwrap();
     let mut scene = SceneSpec::new(1.0 / 240.0, Vec3::ZERO);
-    scene.static_colliders.push(StaticColliderSpec::OrientedBox {
-        center: Vec3::new(1.0, 2.0, 3.0),
-        half_extents: Vec3::new(2.0, 0.5, 1.0),
-        orientation,
-        material: material(),
-    });
+    scene
+        .static_colliders
+        .push(StaticColliderSpec::OrientedBox {
+            center: Vec3::new(1.0, 2.0, 3.0),
+            half_extents: Vec3::new(2.0, 0.5, 1.0),
+            orientation,
+            material: material(),
+        });
 
     let world = World::from_scene(&scene).unwrap();
     let id = world.static_collider_id(0).unwrap();
