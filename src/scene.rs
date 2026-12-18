@@ -1,10 +1,10 @@
 use crate::{
     collider::{Material, SphereCollider},
-    Vec3,
+    Quaternion, Vec3,
 };
 
 /// Current version of the video-reconstruction to physics handoff schema.
-pub const SCENE_SCHEMA_VERSION: u32 = 2;
+pub const SCENE_SCHEMA_VERSION: u32 = 3;
 
 /// Supported scene coordinate conventions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,6 +69,17 @@ pub enum StaticColliderSpec {
         /// Contact material of the surface.
         material: Material,
     },
+    /// Finite box with a local-to-world orientation.
+    OrientedBox {
+        /// World-space center in metres.
+        center: Vec3,
+        /// Positive local XYZ half-extents in metres.
+        half_extents: Vec3,
+        /// Local-to-world unit quaternion.
+        orientation: Quaternion,
+        /// Contact material of the surface.
+        material: Material,
+    },
 }
 
 /// Versioned scene handoff contract.
@@ -99,7 +110,7 @@ pub struct SceneSpec {
 }
 
 impl SceneSpec {
-    /// Creates an empty version-2 scene using the engine's SI, Y-up convention.
+    /// Creates an empty version-3 scene using the engine's SI, Y-up convention.
     #[must_use]
     pub fn new(fixed_dt_seconds: f64, gravity_meters_per_second_squared: Vec3) -> Self {
         Self {

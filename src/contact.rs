@@ -1,9 +1,9 @@
 use crate::{
     broadphase::{CandidatePair, CandidateTarget},
-    collider::{Material, SphereCollider, StaticCollider},
+    collider::{Material, OrientedBox, SphereCollider, StaticCollider},
     error::SimulationError,
-    particle::{sphere_inertia, NextState, Particle},
-    BodyId, StaticColliderId, Vec3,
+    particle::{NextState, Particle},
+    BodyId, InertiaTensor, StaticColliderId, Vec3,
 };
 
 /// Penetration smaller than this distance is treated as contact slop.
@@ -40,8 +40,8 @@ pub(crate) struct ContactConstraint {
     pub(crate) manifold: ContactManifold,
     inverse_mass_a: f64,
     inverse_mass_b: f64,
-    inverse_inertia_a: f64,
-    inverse_inertia_b: f64,
+    inverse_inertia_a: Option<InertiaTensor>,
+    inverse_inertia_b: Option<InertiaTensor>,
     static_friction: f64,
     dynamic_friction: f64,
     target_normal_velocity: f64,
@@ -239,6 +239,46 @@ fn sphere_aabb_manifold(
     }))
 }
 
+fn sphere_oriented_box_manifold(
+    body: BodyId,
+    sphere: SphereCollider,
+    collider_index: usize,
+    oriented_box: OrientedBox,
+    center_world: Vec3,
+) -> Result<Option<ContactManifold>, SimulationError> {
+    let center_relative = center_world - oriented_box.center;
+    if !center_relative.is_finite() {
+        return Err(SimulationError::StateOverflow);
+    }
+    let center_local = oriented_box.orientation.inverse_rotate(center_relative);
+    if !center_local.is_finite() {
+        return Err(SimulationError::StateOverflow);
+    }
+
+    let Some(mut manifold) = sphere_aabb_manifold(
+        body,
+        sphere,
+        collider_index,
+        -oriented_box.half_extents,
+        oriented_box.half_extents,
+        center_local,
+    )?
+    else {
+        return Ok(None);
+    };
+
+    let world_normal = oriented_box.orientation.rotate(manifold.normal);
+    let world_contact =
+        oriented_box.center + oriented_box.orientation.rotate(manifold.contact_point);
+    if !world_normal.is_finite() || !world_contact.is_finite() {
+        return Err(SimulationError::StateOverflow);
+    }
+
+    manifold.normal = world_normal;
+    manifold.contact_point = world_contact;
+    Ok(Some(manifold))
+}
+
 fn combined_material(a: Material, b: Material) -> Result<(f64, f64, f64), SimulationError> {
     a.validate()?;
     b.validate()?;
@@ -306,14 +346,20 @@ fn effective_inverse_mass(
     states: &[NextState],
     direction: Vec3,
 ) -> Result<f64, SimulationError> {
-    let rotational_a = if contact.inverse_inertia_a > 0.0 {
+    let rotational_a = if let Some(inertia) = contact.inverse_inertia_a {
         let state_a = states
             .get(contact.manifold.body.index)
             .ok_or(SimulationError::InvalidBodyId)?;
         let arm_a = contact.manifold.contact_point - state_a.position;
         let angular_axis_a = arm_a.cross(direction);
-        let rotational = contact.inverse_inertia_a * angular_axis_a.length_squared();
-        if !arm_a.is_finite() || !angular_axis_a.is_finite() || !rotational.is_finite() {
+        let angular_response =
+            inertia.inverse_multiply_world(state_a.orientation, angular_axis_a)?;
+        let rotational = angular_axis_a.dot(angular_response);
+        if !arm_a.is_finite()
+            || !angular_axis_a.is_finite()
+            || !angular_response.is_finite()
+            || !rotational.is_finite()
+        {
             return Err(SimulationError::StateOverflow);
         }
         rotational
@@ -326,11 +372,17 @@ fn effective_inverse_mass(
             let state_b = states
                 .get(body_b.index)
                 .ok_or(SimulationError::InvalidBodyId)?;
-            let rotational = if contact.inverse_inertia_b > 0.0 {
+            let rotational = if let Some(inertia) = contact.inverse_inertia_b {
                 let arm_b = contact.manifold.contact_point - state_b.position;
                 let angular_axis_b = arm_b.cross(direction);
-                let value = contact.inverse_inertia_b * angular_axis_b.length_squared();
-                if !arm_b.is_finite() || !angular_axis_b.is_finite() || !value.is_finite() {
+                let angular_response =
+                    inertia.inverse_multiply_world(state_b.orientation, angular_axis_b)?;
+                let value = angular_axis_b.dot(angular_response);
+                if !arm_b.is_finite()
+                    || !angular_axis_b.is_finite()
+                    || !angular_response.is_finite()
+                    || !value.is_finite()
+                {
                     return Err(SimulationError::StateOverflow);
                 }
                 value
@@ -405,11 +457,7 @@ pub(crate) fn build_contacts(
                     pair.body, body_b, sphere_a, sphere_b, position_a, position_b,
                 )?;
                 let inverse_mass = 1.0 / particle_b.state.mass_kg;
-                let inverse_inertia = if particle_b.rotational_dynamics_enabled {
-                    sphere_inertia(particle_b.state.mass_kg, sphere_b.radius_m)?.1
-                } else {
-                    0.0
-                };
+                let inverse_inertia = particle_b.effective_inertia_tensor()?;
                 if !inverse_mass.is_finite() {
                     return Err(SimulationError::StateOverflow);
                 }
@@ -440,6 +488,13 @@ pub(crate) fn build_contacts(
                         aabb.max,
                         position_a,
                     )?,
+                    StaticCollider::OrientedBox(oriented_box) => sphere_oriented_box_manifold(
+                        pair.body,
+                        sphere_a,
+                        static_id.index,
+                        oriented_box,
+                        position_a,
+                    )?,
                 };
                 (manifold, static_collider.material(), 0.0, 0.0)
             }
@@ -452,11 +507,7 @@ pub(crate) fn build_contacts(
         let (restitution, static_friction, dynamic_friction) =
             combined_material(sphere_a.material, material_b)?;
         let inverse_mass_a = 1.0 / particle_a.state.mass_kg;
-        let inverse_inertia_a = if particle_a.rotational_dynamics_enabled {
-            sphere_inertia(particle_a.state.mass_kg, sphere_a.radius_m)?.1
-        } else {
-            0.0
-        };
+        let inverse_inertia_a = particle_a.effective_inertia_tensor()?;
         if !inverse_mass_a.is_finite() {
             return Err(SimulationError::StateOverflow);
         }
@@ -520,12 +571,12 @@ fn apply_impulse(
         .copied()
         .ok_or(SimulationError::InvalidBodyId)?;
     let delta_velocity_a = impulse_on_a * contact.inverse_mass_a;
-    let delta_angular_velocity_a = if contact.inverse_inertia_a > 0.0 {
+    let delta_angular_velocity_a = if let Some(inertia) = contact.inverse_inertia_a {
         let arm_a = contact.manifold.contact_point - state_a.position;
         if !arm_a.is_finite() {
             return Err(SimulationError::StateOverflow);
         }
-        arm_a.cross(impulse_on_a) * contact.inverse_inertia_a
+        inertia.inverse_multiply_world(state_a.orientation, arm_a.cross(impulse_on_a))?
     } else {
         Vec3::ZERO
     };
@@ -554,12 +605,12 @@ fn apply_impulse(
                 .ok_or(SimulationError::InvalidBodyId)?;
             let impulse_on_b = -impulse_on_a;
             let delta_velocity_b = impulse_on_b * contact.inverse_mass_b;
-            let delta_angular_velocity_b = if contact.inverse_inertia_b > 0.0 {
+            let delta_angular_velocity_b = if let Some(inertia) = contact.inverse_inertia_b {
                 let arm_b = contact.manifold.contact_point - state_b.position;
                 if !arm_b.is_finite() {
                     return Err(SimulationError::StateOverflow);
                 }
-                arm_b.cross(impulse_on_b) * contact.inverse_inertia_b
+                inertia.inverse_multiply_world(state_b.orientation, arm_b.cross(impulse_on_b))?
             } else {
                 Vec3::ZERO
             };

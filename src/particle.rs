@@ -1,4 +1,4 @@
-use crate::{SimulationError, SphereCollider, Vec3};
+use crate::{InertiaTensor, Quaternion, SimulationError, SphereCollider, Vec3};
 
 /// Stable identifier for a particle within the world that created it.
 ///
@@ -25,7 +25,9 @@ pub struct ParticleState {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Particle {
     pub(crate) state: ParticleState,
+    pub(crate) orientation: Quaternion,
     pub(crate) angular_velocity: Vec3,
+    pub(crate) local_inertia_tensor: Option<InertiaTensor>,
     pub(crate) rotational_dynamics_enabled: bool,
     pub(crate) accumulated_force: Vec3,
     pub(crate) accumulated_torque: Vec3,
@@ -36,6 +38,7 @@ pub(crate) struct Particle {
 pub(crate) struct NextState {
     pub(crate) position: Vec3,
     pub(crate) velocity: Vec3,
+    pub(crate) orientation: Quaternion,
     pub(crate) angular_velocity: Vec3,
 }
 
@@ -43,11 +46,39 @@ impl Particle {
     pub(crate) const fn new(state: ParticleState) -> Self {
         Self {
             state,
+            orientation: Quaternion::IDENTITY,
             angular_velocity: Vec3::ZERO,
+            local_inertia_tensor: None,
             rotational_dynamics_enabled: false,
             accumulated_force: Vec3::ZERO,
             accumulated_torque: Vec3::ZERO,
             sphere_collider: None,
+        }
+    }
+
+    /// Returns the configured body-space inertia tensor, deriving the
+    /// isotropic solid-sphere tensor for legacy spherical rotational bodies.
+    pub(crate) fn configured_inertia_tensor(
+        self,
+    ) -> Result<Option<InertiaTensor>, SimulationError> {
+        if let Some(inertia) = self.local_inertia_tensor {
+            return Ok(Some(inertia));
+        }
+        let Some(collider) = self.sphere_collider else {
+            return Ok(None);
+        };
+        let (moment, _) = sphere_inertia(self.state.mass_kg, collider.radius_m)?;
+        Ok(Some(InertiaTensor::diagonal(moment, moment, moment)?))
+    }
+
+    /// Returns the configured inertia only when rotational dynamics are enabled.
+    pub(crate) fn effective_inertia_tensor(
+        self,
+    ) -> Result<Option<InertiaTensor>, SimulationError> {
+        if self.rotational_dynamics_enabled {
+            self.configured_inertia_tensor()
+        } else {
+            Ok(None)
         }
     }
 }

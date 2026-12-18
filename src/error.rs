@@ -33,8 +33,10 @@ pub enum SimulationError {
     ForceOverflow,
     /// Accumulating a torque would produce a non-finite result.
     TorqueOverflow,
-    /// Rotational state was requested for a body without a sphere collider.
+    /// Rotational state was requested without a configured or derivable inertia tensor.
     RotationalDynamicsRequiresSphereCollider,
+    /// A body-space inertia tensor was non-finite or not positive definite.
+    InvalidInertiaTensor,
     /// A physical calculation or candidate state would become non-finite.
     StateOverflow,
     /// Advancing simulation time would produce a non-finite result.
@@ -59,6 +61,10 @@ pub enum SimulationError {
     InvalidPlaneOffset,
     /// An AABB contained non-finite or inverted bounds.
     InvalidAabbBounds,
+    /// An orientation quaternion was zero or non-finite.
+    InvalidOrientation,
+    /// An oriented box contained invalid center, half-extents, or world bounds.
+    InvalidOrientedBoxBounds,
     /// A scene schema version is not supported.
     UnsupportedSceneVersion,
     /// A scene uses a coordinate convention not supported by the engine.
@@ -96,7 +102,10 @@ impl fmt::Display for SimulationError {
             Self::ForceOverflow => "accumulated force would become non-finite",
             Self::TorqueOverflow => "accumulated torque would become non-finite",
             Self::RotationalDynamicsRequiresSphereCollider => {
-                "rotational dynamics require a sphere collider"
+                "rotational dynamics require a configured inertia tensor or sphere collider"
+            }
+            Self::InvalidInertiaTensor => {
+                "inertia tensor must be finite, symmetric, and positive definite"
             }
             Self::StateOverflow => "simulation calculation would produce a non-finite result",
             Self::TimeOverflow => "simulation time would become non-finite",
@@ -114,6 +123,10 @@ impl fmt::Display for SimulationError {
             Self::InvalidPlaneNormal => "static plane normal must be finite and non-zero",
             Self::InvalidPlaneOffset => "static plane offset must be finite",
             Self::InvalidAabbBounds => "static AABB bounds must be finite and ordered",
+            Self::InvalidOrientation => "orientation quaternion must be finite and non-zero",
+            Self::InvalidOrientedBoxBounds => {
+                "oriented box center, half-extents, and world bounds must be finite and valid"
+            }
             Self::UnsupportedSceneVersion => "scene schema version is not supported",
             Self::UnsupportedCoordinateConvention => "scene coordinate convention is not supported",
             Self::InvalidContactCapacity => "contact-pair capacity must be greater than zero",

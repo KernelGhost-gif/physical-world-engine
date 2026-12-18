@@ -2,12 +2,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
     broadphase::{generate_candidates, BroadPhaseConfig, CandidatePair, Proxy},
-    collider::{SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane},
+    collider::{
+        OrientedBox, SphereCollider, StaticAabb, StaticCollider, StaticColliderId, StaticPlane,
+    },
     contact::{build_contacts, solve_contacts, ContactConstraint, ContactManifold},
     error::SimulationError,
-    particle::{sphere_inertia, NextState, Particle},
+    particle::{NextState, Particle},
     scene::{CoordinateConvention, SceneSpec, StaticColliderSpec, SCENE_SCHEMA_VERSION},
-    BodyId, ParticleState, Vec3,
+    BodyId, InertiaTensor, ParticleState, Quaternion, Vec3,
 };
 
 /// Default fixed capacity for broad-phase candidate pairs and contact constraints.
@@ -250,7 +252,7 @@ impl World {
             .particles
             .get_mut(body.index)
             .ok_or(SimulationError::InvalidBodyId)?;
-        if particle.sphere_collider.is_none() {
+        if particle.configured_inertia_tensor()?.is_none() {
             return Err(SimulationError::RotationalDynamicsRequiresSphereCollider);
         }
         particle.rotational_dynamics_enabled = true;
@@ -276,12 +278,9 @@ impl World {
             .particles
             .get_mut(body.index)
             .ok_or(SimulationError::InvalidBodyId)?;
-        let collider = particle
-            .sphere_collider
+        particle
+            .configured_inertia_tensor()?
             .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
-        if torque_newton_metres != Vec3::ZERO {
-            sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
-        }
 
         let accumulated_torque = particle.accumulated_torque + torque_newton_metres;
         if !accumulated_torque.is_finite() {
@@ -309,19 +308,78 @@ impl World {
             .particles
             .get_mut(body.index)
             .ok_or(SimulationError::InvalidBodyId)?;
-        let collider = particle
-            .sphere_collider
+        particle
+            .configured_inertia_tensor()?
             .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
-        if angular_velocity_radians_per_second != Vec3::ZERO {
-            sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
-        }
         particle.angular_velocity = angular_velocity_radians_per_second;
         particle.rotational_dynamics_enabled = true;
         Ok(())
     }
 
+    /// Sets a body's validated body-space inertia tensor and enables rotation.
+    ///
+    /// The tensor is constant in the local frame; world-space response is
+    /// computed by rotating through the body's current orientation.
+    pub fn set_local_inertia_tensor(
+        &mut self,
+        body: BodyId,
+        inertia: InertiaTensor,
+    ) -> Result<(), SimulationError> {
+        inertia.validate()?;
+        if body.world_id != self.world_id {
+            return Err(SimulationError::InvalidBodyId);
+        }
+        let particle = self
+            .particles
+            .get_mut(body.index)
+            .ok_or(SimulationError::InvalidBodyId)?;
+        particle.local_inertia_tensor = Some(inertia);
+        particle.rotational_dynamics_enabled = true;
+        Ok(())
+    }
+
+    /// Returns an explicitly configured body-space inertia tensor.
+    #[must_use]
+    pub fn local_inertia_tensor(&self, body: BodyId) -> Option<InertiaTensor> {
+        if body.world_id != self.world_id {
+            return None;
+        }
+        self.particles
+            .get(body.index)
+            .and_then(|particle| particle.local_inertia_tensor)
+    }
+
+    /// Sets a body's local-to-world orientation, normalizing the supplied quaternion.
+    pub fn set_orientation(
+        &mut self,
+        body: BodyId,
+        orientation: Quaternion,
+    ) -> Result<(), SimulationError> {
+        let orientation = orientation.normalized()?;
+        if body.world_id != self.world_id {
+            return Err(SimulationError::InvalidBodyId);
+        }
+        let particle = self
+            .particles
+            .get_mut(body.index)
+            .ok_or(SimulationError::InvalidBodyId)?;
+        particle.orientation = orientation;
+        Ok(())
+    }
+
+    /// Returns a body's current local-to-world orientation.
+    #[must_use]
+    pub fn orientation(&self, body: BodyId) -> Option<Quaternion> {
+        if body.world_id != self.world_id {
+            return None;
+        }
+        self.particles
+            .get(body.index)
+            .map(|particle| particle.orientation)
+    }
+
     /// Returns a body's angular velocity, or None for an invalid body ID.
-    /// Bodies without sphere colliders are point masses and always report zero.
+    /// Point-mass bodies report zero unless an inertia tensor is configured.
     #[must_use]
     pub fn angular_velocity(&self, body: BodyId) -> Option<Vec3> {
         if body.world_id != self.world_id {
@@ -495,6 +553,15 @@ impl World {
         self.add_static_collider(StaticCollider::Aabb(aabb))
     }
 
+    /// Adds an immovable oriented box and returns its world-local identifier.
+    pub fn add_static_oriented_box(
+        &mut self,
+        oriented_box: OrientedBox,
+    ) -> Result<StaticColliderId, SimulationError> {
+        oriented_box.validate()?;
+        self.add_static_collider(StaticCollider::OrientedBox(oriented_box))
+    }
+
     fn add_static_collider(
         &mut self,
         collider: StaticCollider,
@@ -519,6 +586,15 @@ impl World {
         };
         self.static_colliders.push(collider);
         Ok(id)
+    }
+
+    /// Returns the world-local static collider identifier at an insertion-order index.
+    #[must_use]
+    pub fn static_collider_id(&self, index: usize) -> Option<StaticColliderId> {
+        self.static_colliders.get(index).map(|_| StaticColliderId {
+            world_id: self.world_id,
+            index,
+        })
     }
 
     /// Returns a static collider by its world-local identifier.
@@ -597,6 +673,16 @@ impl World {
                 StaticColliderSpec::Aabb { min, max, material } => {
                     let aabb = StaticAabb::new(min, max, material)?;
                     world.add_static_aabb(aabb)?;
+                }
+                StaticColliderSpec::OrientedBox {
+                    center,
+                    half_extents,
+                    orientation,
+                    material,
+                } => {
+                    let oriented_box =
+                        OrientedBox::new(center, half_extents, orientation, material)?;
+                    world.add_static_oriented_box(oriented_box)?;
                 }
             }
         }
@@ -689,12 +775,13 @@ impl World {
             let rotational_energy = if particle.rotational_dynamics_enabled
                 && particle.angular_velocity != Vec3::ZERO
             {
-                let collider = particle
-                    .sphere_collider
+                let inertia = particle
+                    .effective_inertia_tensor()?
                     .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
-                let (moment, _) = sphere_inertia(state.mass_kg, collider.radius_m)?;
-                let angular_speed = particle.angular_velocity.length();
-                0.5 * moment * angular_speed * angular_speed
+                let local_angular_velocity =
+                    particle.orientation.inverse_rotate(particle.angular_velocity);
+                let angular_momentum = inertia.multiply(local_angular_velocity);
+                0.5 * local_angular_velocity.dot(angular_momentum)
             } else {
                 0.0
             };
@@ -798,6 +885,7 @@ impl World {
         // in this loop allocates or can fail.
         for (particle, working) in self.particles.iter_mut().zip(self.working_particles.iter()) {
             particle.state = working.state;
+            particle.orientation = working.orientation;
             particle.angular_velocity = working.angular_velocity;
             particle.accumulated_force = Vec3::ZERO;
             particle.accumulated_torque = Vec3::ZERO;
@@ -984,6 +1072,7 @@ impl World {
                 return Err(SimulationError::StateOverflow);
             }
             self.next_states[index].position = next_position;
+            self.next_states[index].orientation = particle.orientation;
         }
 
         // Reevaluate acceleration at candidate positions before completing
@@ -1010,22 +1099,49 @@ impl World {
             }
             self.next_states[index].velocity = next_velocity;
 
-            let next_angular_velocity = if !particle.rotational_dynamics_enabled
-                || particle.accumulated_torque == Vec3::ZERO
-            {
-                particle.angular_velocity
-            } else {
-                let collider = particle
-                    .sphere_collider
-                    .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
-                let (_, inverse_inertia) =
-                    sphere_inertia(particle.state.mass_kg, collider.radius_m)?;
-                let angular_acceleration = particle.accumulated_torque * inverse_inertia;
-                particle.angular_velocity + angular_acceleration * substep_seconds
-            };
-            if !next_angular_velocity.is_finite() {
+            let (next_angular_velocity, next_orientation) =
+                if !particle.rotational_dynamics_enabled {
+                    (particle.angular_velocity, particle.orientation)
+                } else {
+                    let inertia = particle
+                        .configured_inertia_tensor()?
+                        .ok_or(SimulationError::RotationalDynamicsRequiresSphereCollider)?;
+                    let local_angular_velocity =
+                        particle.orientation.inverse_rotate(particle.angular_velocity);
+                    let local_torque =
+                        particle.orientation.inverse_rotate(particle.accumulated_torque);
+                    let angular_momentum = inertia.multiply(local_angular_velocity);
+                    let gyroscopic_torque = local_angular_velocity.cross(angular_momentum);
+                    let local_angular_acceleration =
+                        inertia.inverse_multiply(local_torque - gyroscopic_torque)?;
+                    let angular_acceleration =
+                        particle.orientation.rotate(local_angular_acceleration);
+                    let next_angular_velocity =
+                        particle.angular_velocity + angular_acceleration * substep_seconds;
+                    let midpoint_angular_velocity =
+                        Self::average_vectors(particle.angular_velocity, next_angular_velocity);
+                    let next_orientation = particle
+                        .orientation
+                        .integrate_world_angular_velocity(
+                            midpoint_angular_velocity,
+                            substep_seconds,
+                        )?;
+                    if !local_angular_velocity.is_finite()
+                        || !local_torque.is_finite()
+                        || !angular_momentum.is_finite()
+                        || !gyroscopic_torque.is_finite()
+                        || !local_angular_acceleration.is_finite()
+                        || !angular_acceleration.is_finite()
+                        || !next_angular_velocity.is_finite()
+                    {
+                        return Err(SimulationError::StateOverflow);
+                    }
+                    (next_angular_velocity, next_orientation)
+                };
+            if !next_angular_velocity.is_finite() || !next_orientation.is_normalized() {
                 return Err(SimulationError::StateOverflow);
             }
+            self.next_states[index].orientation = next_orientation;
             self.next_states[index].angular_velocity = next_angular_velocity;
         }
 
@@ -1046,6 +1162,7 @@ impl World {
         {
             particle.state.position = next_state.position;
             particle.state.velocity = next_state.velocity;
+            particle.orientation = next_state.orientation;
             particle.angular_velocity = next_state.angular_velocity;
         }
 
