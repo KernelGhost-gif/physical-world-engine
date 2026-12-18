@@ -146,16 +146,7 @@ fn scene_schema_v2_preserves_initial_spherical_spin() {
     });
 
     let world = World::from_scene(&scene).unwrap();
-    assert_eq!(world.angular_velocity(
-        // Body IDs are insertion ordered; the first scene body occupies index zero.
-        world_body_id_for_test_only(&world)
-    ), Some(expected));
-}
-
-fn world_body_id_for_test_only(world: &World) -> physical_world_engine::BodyId {
-    // Constructing a handle directly is intentionally impossible outside the
-    // crate. Build a second equivalent world to obtain the public handle.
-    let mut second = World::new(world.fixed_dt_seconds(), Vec3::ZERO).unwrap();
-    let body = second.add_particle(Vec3::ZERO, Vec3::ZERO, 3.0).unwrap();
-    body
+    let first_body = world.body_id(0).unwrap();
+    assert_eq!(world.angular_velocity(first_body), Some(expected));
+    assert!(world.body_id(1).is_none());
 }

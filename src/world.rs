@@ -324,6 +324,16 @@ impl World {
         self.particles.len()
     }
 
+    /// Returns the stable world-local identifier for an insertion-order body
+    /// slot, or None when the index is outside this world.
+    #[must_use]
+    pub fn body_id(&self, index: usize) -> Option<BodyId> {
+        self.particles.get(index).map(|_| BodyId {
+            world_id: self.world_id,
+            index,
+        })
+    }
+
     /// Returns true when the world contains no particles.
     #[must_use]
     pub fn is_empty(&self) -> bool {
